@@ -1,0 +1,17 @@
+{
+  "name": "opencode-agent-team",
+  "version": "0.1.0",
+  "description": "OpenCode 智能体团队：确定性团队编排、任务看板、独立验证与证据化交付",
+  "type": "module",
+  "files": [
+    "src",
+    "gui",
+    "icons",
+    "server.ts",
+    "rpc.ts",
+    "plugin.toml"
+  ],
+  "dependencies": {
+    "@opencode/plugin": "latest"
+  }
+}

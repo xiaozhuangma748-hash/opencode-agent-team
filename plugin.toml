@@ -1,0 +1,7 @@
+id = "agent-team"
+name = "智能体团队"
+version = "0.1.0"
+contract = "1.22"
+entry = "gui/init.ts"
+description = "确定性智能体团队编排：团队面板、任务看板、独立验证与人工审批"
+capabilities = ["server-write", "windows"]
