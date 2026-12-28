@@ -11,7 +11,7 @@ const GUI_URL = new URL("../gui/init.ts", import.meta.url)
 type RpcHandler = (method: string, input: any) => any | Promise<any>
 
 interface DialogLog {
-  method: "SelectAsync" | "PromptAsync" | "ConfirmAsync"
+  method: "SelectAsync" | "PromptAsync" | "ConfirmAsync" | "Open" | "Close"
   args: any[]
 }
 
@@ -20,6 +20,9 @@ interface GuiHarness {
   dialogs: DialogLog[]
   toasts: { type: string; args: any[] }[]
   changedFires: number
+  refreshes: number
+  dialogSpec: any
+  openDialog: string | null
   memoRenders: Map<string, number>
   layoutFocusCalls: string[]
   composerFocusCalls: number
@@ -28,6 +31,7 @@ interface GuiHarness {
   renderToolbar: (props: any) => any
   renderPanel: (props: any) => any
   renderBoard: (props: any) => any
+  dialogTree: () => any
   fireEvent: (payload: any) => void
   wait: () => Promise<void>
 }
@@ -81,7 +85,7 @@ function makeTeam(overrides: any = {}) {
 
 function makeGui(
   handler: RpcHandler,
-  opts: { snapshotTeam?: (sessionID: string) => any; promptReply?: any; selectReply?: any; confirmReply?: any } = {},
+  opts: { snapshotTeam?: (sessionID: string) => any; promptReply?: any; selectReply?: any; confirmReply?: any; noDialog?: boolean } = {},
 ): GuiHarness {
   const source = readFileSync(GUI_URL, "utf8")
   expect(source.startsWith('import plugin from "@opencode/plugin"\nimport ui from "@opencode/ui"')).toBe(true)
@@ -97,6 +101,9 @@ function makeGui(
     dialogs: [],
     toasts: [],
     changedFires: 0,
+    refreshes: 0,
+    dialogSpec: null,
+    openDialog: null,
     memoRenders: new Map(),
     layoutFocusCalls: [],
     composerFocusCalls: 0,
@@ -105,6 +112,7 @@ function makeGui(
     renderToolbar: null as any,
     renderPanel: null as any,
     renderBoard: null as any,
+    dialogTree: () => state.dialogSpec?.render(view, { data: undefined }),
     fireEvent: (payload: any) => state.eventConnect?.({ data: payload }),
     wait: tick,
   }
@@ -114,6 +122,21 @@ function makeGui(
     Fire() { state.changedFires += 1; version += 1 },
     Version() { return version },
   }
+  const editor = (() => {
+    let text = ""
+    let ver = 0
+    return {
+      Text: () => text,
+      SetText: (next: string) => { text = String(next || ""); ver += 1 },
+      Version: () => ver,
+      Focus: noop,
+      Blur: noop,
+      SelectAll: noop,
+      Changed: { Connect: () => ({ Dispose: noop }) },
+      Submitted: { Connect: () => ({ Dispose: noop }) },
+      KeyPressed: { Connect: () => ({ Dispose: noop }) },
+    }
+  })()
   const services: Record<string, any> = {
     Sessions: {
       Get: (id: string) => ({ id, directory: DIR, created: 1 }) ,
@@ -151,6 +174,16 @@ function makeGui(
       Info(...args: any[]) { state.toasts.push({ type: "Info", args }) },
     },
     Dialog: {
+      Open(id: string, data: any) {
+        state.dialogs.push({ method: "Open", args: [id, data] })
+        state.openDialog = id
+      },
+      Close() {
+        state.dialogs.push({ method: "Close", args: [] })
+        state.openDialog = null
+        state.dialogSpec?.onDismiss?.()
+      },
+      IsOpen: (id: string) => state.openDialog === id,
       async SelectAsync(...args: any[]) {
         state.dialogs.push({ method: "SelectAsync", args })
         return typeof opts.selectReply === "function" ? opts.selectReply(args, state.dialogs.length) : opts.selectReply
@@ -187,6 +220,13 @@ function makeGui(
   const ctx = {
     GetService: (name: string) => serviceProxy[name as keyof typeof serviceProxy],
     CreateSignal: () => signal,
+    ...(opts.noDialog ? {} : {
+      CreateEditor: (initial?: string) => { editor.SetText(initial || ""); return editor },
+      AddDialog: (spec: any) => {
+        state.dialogSpec = spec
+        return { Withdraw: noop, Refresh: () => { state.refreshes += 1 } }
+      },
+    }),
     AddSlot: (slot: any) => {
       slots.push(slot)
       return { Withdraw: noop, Refresh: noop }
@@ -289,6 +329,13 @@ function expandTasks(gui: GuiHarness) {
   return gui.renderPanel({ sessionId: ROOT })
 }
 
+function selectReassign(gui: GuiHarness, value: string) {
+  const option = byKey(gui.dialogTree(), `reassign-option:${value}`)
+  expect(option).toBeTruthy()
+  option.props.onPress()
+  byKey(gui.dialogTree(), "reassign-confirm").props.onPress()
+}
+
 describe("QA ui-fixes: task card actions reach Dialog and RPC", () => {
   test("编辑任务/改派实现者/改派审查者/取消任务按钮可点击并进入 Dialog → RPC", async () => {
     const gui = makeGui(
@@ -300,11 +347,6 @@ describe("QA ui-fixes: task card actions reach Dialog and RPC", () => {
       },
       {
         promptReply: '{"title":"修正后的标题"}',
-        selectReply: (args: any[]) => {
-          if (String(args[0]?.title).includes("改派实现者")) return "test"
-          if (String(args[0]?.title).includes("改派审查者")) return ""
-          return null
-        },
         confirmReply: true,
       },
     )
@@ -335,9 +377,15 @@ describe("QA ui-fixes: task card actions reach Dialog and RPC", () => {
     expect(typeof reassignOwner?.props.onPress).toBe("function")
     reassignOwner.props.onPress()
     await gui.wait()
-    expect(gui.dialogs.at(-1)).toMatchObject({ method: "SelectAsync" })
-    expect(gui.dialogs.at(-1)?.args[0]?.title).toBe("改派实现者 · #t2")
-    expect(gui.dialogs.at(-1)?.args[0]?.body).toContain("当前角色（frontend）")
+    expect(gui.dialogSpec?.id).toBe("team-reassign")
+    expect(gui.dialogs.at(-1)?.method).toBe("Open")
+    expect(gui.dialogs.at(-1)?.args[0]).toBe("team-reassign")
+    expect(byText(gui.dialogTree(), "改派实现者").length).toBe(1)
+    expect(byText(gui.dialogTree(), "#t2").length).toBe(1)
+    expect(byText(gui.dialogTree(), "当前角色").some((n) => n.text === "当前角色")).toBe(true)
+    expect(byText(gui.dialogTree(), "中断并退休旧实现者，等待新成员会话派发").length).toBe(1)
+    selectReassign(gui, "test")
+    await gui.wait()
     expect(gui.rpcCalls.filter((c) => c.method === "reassignTask").at(-1)).toEqual({
       method: "reassignTask",
       input: { sessionID: ROOT, taskID: "t2", seat: "owner", reason: "GUI 改派任务", expectedRevision: 7, role: "test", discardWip: false },
@@ -348,9 +396,12 @@ describe("QA ui-fixes: task card actions reach Dialog and RPC", () => {
     expect(reassignReviewer?.props.label).toBe("改派审查者")
     reassignReviewer.props.onPress()
     await gui.wait()
-    expect(gui.dialogs.at(-1)).toMatchObject({ method: "SelectAsync" })
-    expect(gui.dialogs.at(-1)?.args[0]?.title).toBe("改派审查者 · #t2")
-    expect(gui.dialogs.at(-1)?.args[0]?.body).toContain("当前角色（review）")
+    expect(gui.dialogs.at(-1)?.method).toBe("Open")
+    expect(gui.dialogs.at(-1)?.args[0]).toBe("team-reassign")
+    expect(byText(gui.dialogTree(), "改派审查者").length).toBe(1)
+    expect(byText(gui.dialogTree(), "中断并退休旧审查者，等待新成员会话派发").length).toBe(1)
+    selectReassign(gui, "keep")
+    await gui.wait()
     expect(gui.rpcCalls.filter((c) => c.method === "reassignTask").at(-1)?.input).toMatchObject({
       taskID: "t2", seat: "reviewer", discardWip: false,
     })
@@ -381,7 +432,6 @@ describe("QA ui-fixes: task card actions reach Dialog and RPC", () => {
         return { ok: true }
       },
       {
-        selectReply: "backend",
         confirmReply: (args: any[]) => String(args[0]?.title).includes("丢弃旧工作树"),
       },
     )
@@ -397,7 +447,9 @@ describe("QA ui-fixes: task card actions reach Dialog and RPC", () => {
     const logsBefore = gui.dialogs.length
     byKey(tree, "reassign-owner:t2").props.onPress()
     await gui.wait()
-    expect(gui.dialogs.slice(logsBefore).map((d) => d.method)).toEqual(["SelectAsync", "ConfirmAsync"])
+    selectReassign(gui, "backend")
+    await gui.wait()
+    expect(gui.dialogs.slice(logsBefore).map((d) => d.method)).toEqual(["Open", "Close", "ConfirmAsync"])
     expect(gui.dialogs.at(-1)?.args[0]?.title).toBe("丢弃旧工作树的未提交改动并改派？")
     expect(gui.rpcCalls.filter((c) => c.method === "reassignTask").map((c) => c.input.discardWip)).toEqual([false, true])
     tree = gui.renderPanel({ sessionId: ROOT })

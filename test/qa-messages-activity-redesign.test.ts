@@ -402,30 +402,37 @@ describe("qa-messages-activity-redesign: 最近动态紧凑时间线与元信息
     expect(rows[1].children[0].children[0].children[0].props.fill).toBe("status-warning")
     expect(rows[2].children[0].children[0].children[0].props.fill).toBe("status-success")
 
-    const firstText = rows[0].children[1].children[0]
-    expect(firstText.text).toBe("无任务编号的普通动态")
-    expect(firstText.props).toMatchObject({ size: 12, color: "text-base", wrap: true, maxLines: 3 })
-    const firstMeta = rows[0].children[1].children[1]
-    expect(firstMeta.props.key).toBe("activity-meta:a3")
-    expect(firstMeta.props.align).toBe("center")
-    expect(firstMeta.children.length).toBe(1)
-    expect(firstMeta.children[0].text).toMatch(/^\d{2}:\d{2}$/)
-    expect(firstMeta.children[0].props).toMatchObject({ size: 11, tabular: true, shrink: false })
+    // 未知类型短文本回退为单行原文，12px regular + 右侧 11px 时间
+    const firstCompact = byKey(rows[0], "activity-compact:a3")
+    expect(firstCompact.props.align).toBe("center")
+    expect(firstCompact.children[0].text).toBe("无任务编号的普通动态")
+    expect(firstCompact.children[0].props).toMatchObject({ size: 12, weight: "regular", color: "text-base" })
+    expect(firstCompact.children.at(-1).text).toMatch(/^\d{2}:\d{2}$/)
+    expect(firstCompact.children.at(-1).props).toMatchObject({ size: 11, color: "text-faint", tabular: true, shrink: false })
     expect(walk(rows[0]).filter((n) => n.kind === "badge").length).toBe(0)
+    expect(byKey(rows[0], "activity-body-text:a3")).toBeUndefined()
 
-    const reworkText = rows[1].children[1].children[0]
-    expect(reworkText.text).toBe("审查退回返工，需要补齐测试覆盖")
-    expect(reworkText.props.weight).toBe("medium")
-    const reworkMeta = rows[1].children[1].children[1]
-    expect(reworkMeta.props.key).toBe("activity-meta:a2")
-    expect(reworkMeta.children[0].text).toMatch(/^\d{2}:\d{2}$/)
-    expect(reworkMeta.children[1].props.text).toBe("#t2")
-    expect(reworkMeta.children[1].props.variant).toBe("subtle")
+    // 退回返工为例行事件：压缩单行 + subtle 任务 badge + 右侧时间
+    const reworkCompact = byKey(rows[1], "activity-compact:a2")
+    expect(reworkCompact.children[0].text).toBe("退回返工")
+    expect(reworkCompact.children[0].props).toMatchObject({ size: 12, weight: "regular", color: "text-base" })
+    expect(reworkCompact.children[1].text).toBe("审查退回返工，需要补齐测试覆盖")
+    expect(reworkCompact.children[1].props).toMatchObject({ size: 11, color: "text-weak" })
     expect(byKey(tree, "activity-task:a2").props.text).toBe("#t2")
+    expect(byKey(tree, "activity-task:a2").props.variant).toBe("subtle")
+    expect(reworkCompact.children.at(-1).text).toMatch(/^\d{2}:\d{2}$/)
+    expect(byKey(rows[1], "activity-body-text:a2")).toBeUndefined()
 
-    // 时间不与事件文本合并在同一行，且右边缘与正文共享 grow/minW 约束
-    expect(textOf(rows[2].children[1].children[0])).toBe("任务一提交证据")
-    expect(rows[2].children[1].children[1].children[1].props.text).toBe("#t1")
+    // 例行事件压缩为单行：标题 + 11px 说明 + subtle badge + 右侧时间
+    const submitted = byKey(rows[2], "activity-compact:a1")
+    expect(submitted.children[0].text).toBe("提交结果")
+    expect(submitted.children[0].props).toMatchObject({ size: 12, weight: "regular", color: "text-base" })
+    expect(submitted.children[1].text).toBe("任务一提交证据")
+    expect(submitted.children[1].props).toMatchObject({ size: 11, color: "text-weak" })
+    expect(submitted.children[2].props.text).toBe("#t1")
+    expect(submitted.children[2].props.variant).toBe("subtle")
+    expect(submitted.children.at(-1).text).toMatch(/^\d{2}:\d{2}$/)
+    expect(byKey(rows[2], "activity-body-text:a1")).toBeUndefined()
   })
 
   test("圆点基线与团队消息一致，连接线随行高覆盖当前行与行距直到下一状态点", async () => {

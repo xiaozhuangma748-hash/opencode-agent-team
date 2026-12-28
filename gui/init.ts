@@ -176,6 +176,255 @@ function fmtTime(at) {
   return `${hh}:${mm}`
 }
 
+// 最近动态时间线事件：按既有 activity.type/text 提炼标题、元信息与正文，不丢事件与内容。
+const ACTIVITY_TITLES = {
+  "team.created": "创建团队",
+  "team.reopened": "重新激活团队",
+  "team.adopted": "接管团队",
+  "team.migrated": "迁移团队数据",
+  "team.snapshot": "团队快照",
+  "plan.proposed": "提交计划",
+  "plan.approved": "计划已批准",
+  "plan.rejected": "计划已退回",
+  "task.added": "追加任务",
+  "task.gate": "批准高风险任务",
+  "task.dispatched": "派发任务",
+  "task.submitted": "提交结果",
+  "task.passed": "审查通过",
+  "task.failed_review": "审查未通过",
+  "task.failed-review": "审查未通过",
+  "task.rework": "退回返工",
+  "task.blocked": "任务阻塞",
+  "task.merge-blocked": "合并阻塞",
+  "task.retried": "重试任务",
+  "task.cancelled": "取消任务",
+  "task.edited": "编辑任务",
+  "task.reassigned": "重新指派",
+  "review.dispatched": "派发独立审查",
+  "final.accepted": "接受最终交付",
+  "final.rejected": "退回最终交付",
+  "final.submitted": "提交最终报告",
+  "team.paused": "暂停派发",
+  "team.resumed": "恢复派发",
+  "team.cancelled": "取消团队",
+  "team.cancelled.retained": "取消团队并保留工作",
+  "team.retained.cleaned": "清理保留工作",
+  "team.apply_failed": "主工作区回写失败",
+  "team.integration_ready": "回写完成",
+  "team.blocked": "团队阻塞",
+  "team.no_deliverable": "无可交付内容",
+  "lead.nudged": "提醒负责人",
+  "member.deleted": "成员会话已删除",
+  "member.reminder": "提醒成员提交",
+}
+
+// 冒号前语义已由标题（或 detail）完整表达时，才允许剥离；其余一律保留。
+const ACTIVITY_REDUNDANT_PREFIXES = new Set([
+  "人类退回了计划", "人类退回了最终交付", "审查未通过", "返工次数耗尽并阻塞",
+  "阻塞", "回写主工作区失败",
+])
+
+const ACTIVITY_COMPACT_TYPES = new Set([
+  "team.created", "team.reopened", "team.adopted", "team.migrated", "team.snapshot",
+  "plan.proposed", "plan.approved", "task.added", "task.gate", "task.dispatched",
+  "task.submitted", "task.passed", "task.rework", "task.retried", "task.cancelled",
+  "task.edited", "task.reassigned", "review.dispatched", "final.accepted",
+  "team.paused", "team.resumed", "team.cancelled", "team.cancelled.retained",
+  "team.retained.cleaned", "team.integration_ready", "lead.nudged", "member.deleted",
+  "member.reminder",
+])
+
+function cleanActivityParticipant(label) {
+  return String(label || "").trim().replace(/[（(]\s*任务\s+[A-Za-z0-9_.-]+\s*[）)]/g, "").trim()
+}
+
+function stripLeadingActivityTask(text, taskID) {
+  let s = String(text || "").trim().replace(/^[：:，,·\s]+/, "")
+  if (taskID) {
+    const escaped = String(taskID).replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&")
+    const match = s.match(new RegExp(`^任务\\s+${escaped}(?=\\s|[：:，,]|的|$)`))
+    if (match) {
+      s = s.slice(match[0].length).trim().replace(/^[：:，,·\s]+/, "")
+      s = s.replace(/^的(?=[\u4e00-\u9fa5])/, "").trim()
+    }
+  }
+  return s
+}
+
+function cleanActivityTail(text, taskID) {
+  const s = stripLeadingActivityTask(text, taskID)
+  return s.replace(/^人类(?:要求|批准)/, "").trim()
+}
+
+function stripActivityTaskPrefix(text, fallbackID) {
+  let id = fallbackID || ""
+  let rest = String(text || "").trim()
+  const match = rest.match(/^(?:追加任务|派发任务|派发独立审查|批准高风险任务|重试任务|任务)\s+([a-z0-9][a-z0-9_-]{0,31})(?=\s|[：:，,]|的|$)/)
+  if (match) {
+    id = id || match[1]
+    rest = rest.slice(match[0].length).trim().replace(/^[：:，,·\s]+/, "").replace(/^的(?=[\u4e00-\u9fa5])/, "").trim()
+  }
+  return { taskID: id, rest }
+}
+
+// 带冒号的事件：保留冒号前的阶段/原因说明，仅在语义与标题等义时剥离。
+function splitActivityColon(rest, opts = {}) {
+  const s = String(rest || "").trim()
+  const colon = s.search(/[：:]/)
+  if (colon < 0) return { detail: "", body: cleanActivityTail(s, opts.taskID) }
+  const prefix = s.slice(0, colon).trim()
+  const suffix = s.slice(colon + 1).trim()
+  const normalized = prefix
+    .replace(/[（(]\s*第\s*\d+\s*次返工\s*[）)]/g, "")
+    .replace(/[：:，,。\s]+$/g, "")
+    .trim()
+  const redundant = Boolean(opts.redundant)
+    || ACTIVITY_REDUNDANT_PREFIXES.has(normalized)
+    || normalized === opts.title
+    || (opts.detail && normalized === opts.detail)
+  if (redundant) return { detail: "", body: suffix }
+  if (prefix.length <= 20) return { detail: prefix, body: suffix }
+  return { detail: "", body: `${prefix}：${suffix}` }
+}
+
+function enrichActivityMessageBody(body, team, item) {
+  const messages = Array.isArray(team?.messages) ? team.messages : []
+  // 引擎在 activity 中保存 message.text.slice(0, 80)；仅当片段确实被截断（80 字符）时才回填全文。
+  if (body.length < 80 || !messages.length) return body
+  const eligible = messages.filter((message) => {
+    const text = String(message?.text || "")
+    if (text.length <= body.length || text.slice(0, 80) !== body) return false
+    if (item?.taskID && message.toTaskID !== item.taskID && message.fromTaskID !== item.taskID) return false
+    return true
+  })
+  if (!eligible.length) return body
+  const at = Number(item?.at) || 0
+  const distance = (message) => Math.abs((Number(message?.createdAt) || Number(message?.deliveredAt) || 0) - at)
+  eligible.sort((a, b) => distance(a) - distance(b) || String(a?.text || "").length - String(b?.text || "").length)
+  return String(eligible[0]?.text || body)
+}
+
+function messageActivityStatus(body) {
+  const text = String(body || "")
+  const version = text.match(/V\d+(?:\.\d+)?/)
+  if (version && /已按|已完成|返工完成/.test(text) && /返工|完成/.test(text)) {
+    return { text: `${version[0]} 返工完成`, color: "status-success" }
+  }
+  if (/返工完成|已按.*完成|已完成.*返工/.test(text)) return { text: "返工完成", color: "status-success" }
+  if (/审查退回|要求返工|请.*返工|按以下口径返工|退回返工/.test(text)) return { text: "要求返工", color: "status-warning" }
+  if (/要求修改|一次改完|按下面口径|仍有\s*\d+\s*项/.test(text)) return { text: "要求修改", color: "status-warning" }
+  if (/审查通过|已通过/.test(text)) return { text: "审查通过", color: "status-success" }
+  if (/阻塞|失败/.test(text)) return { text: "需处理", color: "status-danger" }
+  return null
+}
+
+function reviewActivityStatus(body, exhausted) {
+  if (exhausted) return { text: "返工次数耗尽", color: "status-danger" }
+  const match = String(body || "").match(/(\d+)\s*项[^，。；\n]{0,12}(?:问题|未解决|不一致)/)
+  if (match) return { text: `${match[1]} 项问题待处理`, color: "status-danger" }
+  return { text: "需返工", color: "status-danger" }
+}
+
+function decomposeActivity(item, team) {
+  const raw = String(item?.text || "").trim()
+  const type = String(item?.type || "")
+  const parsed = stripActivityTaskPrefix(raw, item?.taskID)
+  const taskID = parsed.taskID || ""
+  const rest = parsed.rest
+  const result = { taskID, title: "", detail: "", tail: "", body: "", meta: [], expandLabel: "展开全文", compact: false }
+
+  // 消息双向：标题为「负责人 → 成员 docs」，正文为冒号后的完整消息。
+  const message = raw.match(/^(.+?)\s*(?:→|->)\s*(.+?)\s*[：:]\s*([\s\S]*)$/)
+  if (type === "team.message" && message) {
+    result.title = `${cleanActivityParticipant(message[1])} → ${cleanActivityParticipant(message[2])}`
+    result.body = enrichActivityMessageBody(message[3].trim(), team, item)
+    result.meta.push({ text: "消息" })
+    const status = messageActivityStatus(result.body)
+    if (status) result.meta.push(status)
+    return result
+  }
+
+  // 仅已知类型为 task.failed_review 或未知类型文本兜底时才按审查失败展示；
+  // 已知类型（final.rejected / plan.rejected / task.blocked 等）正文包含“审查未通过”
+  // 不能覆盖其原事件类型语义。
+  const knownActivityType = Object.prototype.hasOwnProperty.call(ACTIVITY_TITLES, type)
+  const reviewFailureByText = !knownActivityType && /^(?:审查未通过|返工次数耗尽)/.test(rest)
+  if (type === "task.failed_review" || type === "task.failed-review" || reviewFailureByText) {
+    const exhausted = /返工次数耗尽/.test(rest)
+    const rework = rest.match(/[（(]\s*第\s*(\d+)\s*次返工\s*[）)]/)
+    result.title = "审查未通过"
+    result.detail = rework ? `第 ${rework[1]} 次返工` : exhausted ? "返工次数耗尽并阻塞" : ""
+    const split = splitActivityColon(rest, { taskID, title: result.title, detail: result.detail })
+    if (split.detail) result.detail = result.detail ? `${result.detail} · ${split.detail}` : split.detail
+    result.body = split.body
+    result.meta.push({ text: roleMeta("review").label })
+    const status = reviewActivityStatus(result.body, exhausted)
+    if (status) result.meta.push(status)
+    result.expandLabel = "展开审查意见"
+    return result
+  }
+
+  result.title = ACTIVITY_TITLES[type] || ""
+  if (type === "task.rework") {
+    const round = rest.match(/第\s*(\d+)\s*次/)
+    result.tail = round ? `第 ${round[1]} 次` : cleanActivityTail(rest.replace(/^退回返工\s*/, ""), taskID)
+  } else if (type === "task.submitted") {
+    const evidence = rest.match(/[（(](\d+)\s*条证据[）)]/)
+    const parts = []
+    if (evidence) parts.push(`${evidence[1]} 条证据`)
+    if (/进入独立审查/.test(rest)) parts.push("进入独立审查")
+    result.tail = parts.length ? parts.join(" · ") : cleanActivityTail(rest, taskID)
+  } else if (type === "review.dispatched" || type === "task.dispatched") {
+    const target = rest.match(/给(.+)$/)
+    if (target) {
+      const detail = target[1].match(/[（(](.+)[）)]$/)
+      const label = cleanActivityParticipant(detail ? target[1].replace(detail[0], "") : target[1])
+      result.tail = detail ? `→ ${label} · ${detail[1]}` : `→ ${label}`
+    } else {
+      result.tail = cleanActivityTail(rest, taskID)
+    }
+  } else if (type === "plan.approved") {
+    result.tail = cleanActivityTail(rest.replace(/^人类批准了计划\s*/, ""), taskID)
+  } else if (ACTIVITY_COMPACT_TYPES.has(type)) {
+    result.tail = cleanActivityTail(rest, taskID)
+  } else if (result.title) {
+    const split = splitActivityColon(rest, { taskID, title: result.title })
+    if (split.detail) result.detail = split.detail
+    result.body = split.body
+    result.expandLabel = "展开全文"
+    return result
+  }
+
+  // 未知类型回退：短文本保持原文单行，长文本折叠展示原文，无正文按类型给出中性标题。
+  if (!result.title) {
+    if (!raw) {
+      result.title = ACTIVITY_TITLES[type] || (type === "team.message" ? "消息" : "动态")
+      result.compact = true
+      return result
+    }
+    const cleaned = stripLeadingActivityTask(raw, taskID) || raw
+    if (cleaned.length <= 60) {
+      result.title = cleaned
+      result.compact = true
+      return result
+    }
+    result.title = "动态"
+    result.body = cleaned
+    result.expandLabel = "展开全文"
+    return result
+  }
+  if (result.title && result.tail.startsWith(result.title)) {
+    result.tail = cleanActivityTail(result.tail.slice(result.title.length), taskID)
+  }
+  // 剥离后仅剩任务编号时交给 #taskID badge 展示，避免行内重复。
+  if (taskID && result.tail) {
+    const bare = result.tail.replace(/^[：:，,·\s]+|[：:，,。\s]+$/g, "")
+    if (bare === taskID || bare === `任务 ${taskID}`) result.tail = ""
+  }
+  result.compact = true
+  return result
+}
+
 function roleMeta(roleId, entry) {
   const key = String(roleId || "")
   const fromData = (entry?.data?.roles || []).find((role) => role && role.id === key)
@@ -322,6 +571,89 @@ export default plugin.defineWindow((ctx) => {
 
   const changed = ctx.CreateSignal()
 
+  // ---------- 改派角色对话框（自定义 team-reassign modal） ----------
+  const REASSIGN_DIALOG_ID = "team-reassign"
+  const reassignEditor = typeof ctx.CreateEditor === "function" ? ctx.CreateEditor("") : null
+  const reassignState = {
+    seq: 0,
+    spec: null,
+    selected: "",
+    query: "",
+    resolve: null,
+  }
+  let reassignContribution: any = null
+  let reassignRefreshVersion = 0
+
+  function reassignRefreshView() {
+    reassignRefreshVersion += 1
+    changed.Fire()
+    try {
+      reassignContribution?.Refresh?.()
+    } catch (_) {}
+  }
+
+  function closeReassignDialog() {
+    try {
+      if (typeof Dialog.IsOpen === "function" && !Dialog.IsOpen(REASSIGN_DIALOG_ID)) return
+      if (typeof Dialog.Close === "function") Dialog.Close()
+    } catch (_) {}
+  }
+
+  function resolveReassign(value) {
+    const resolve = reassignState.resolve
+    if (!resolve) return
+    // 先清 resolver，再关闭弹窗：Dialog.Close 触发 onDismiss 时不会重复 resolve。
+    reassignState.resolve = null
+    reassignState.spec = null
+    reassignState.selected = ""
+    reassignState.query = ""
+    try {
+      reassignEditor?.SetText?.("")
+    } catch (_) {}
+    closeReassignDialog()
+    reassignRefreshView()
+    resolve(value)
+  }
+
+  function confirmReassign() {
+    if (!reassignState.resolve) return
+    resolveReassign(reassignState.selected)
+  }
+
+  if (reassignEditor) {
+    try {
+      reassignEditor.Changed?.Connect?.((text) => {
+        reassignState.query = String(text || "")
+        reassignRefreshView()
+      })
+      reassignEditor.Submitted?.Connect?.(() => confirmReassign())
+      reassignEditor.KeyPressed?.Connect?.((key) => {
+        if (key === "Escape" || key === "Esc") resolveReassign(null)
+      })
+    } catch (_) {}
+  }
+
+  function selectReassignRole(spec) {
+    // 重复打开先 resolve 旧请求，避免悬挂 Promise。
+    if (reassignState.resolve) resolveReassign(null)
+    reassignState.seq += 1
+    reassignState.spec = spec
+    reassignState.selected = spec.initial
+    reassignState.query = ""
+    try {
+      reassignEditor?.SetText?.("")
+    } catch (_) {}
+    reassignRefreshView()
+    return new Promise((resolve) => {
+      reassignState.resolve = resolve
+      try {
+        Dialog.Open(REASSIGN_DIALOG_ID, { ...spec })
+      } catch (_) {
+        resolveReassign(null)
+      }
+    })
+  }
+
   // ctx.AddSlot 返回的 Contribution；Refresh() 让宿主立即重渲染该贡献，
   // 不依赖 changed.Signal 的全窗口重绘（草稿 composer.toolbar 需要点击即刷新）。
   let teamModeSlot = null
@@ -398,6 +730,8 @@ export default plugin.defineWindow((ctx) => {
   const pending = new Map()
   // root/session + section id -> expanded boolean (defaults to collapsed)
   const sectionExpanded = new Map()
+  // root/session + activity key -> expanded boolean (defaults to collapsed)
+  const activityBodyExpanded = new Map()
   // root session id -> { stamp, at } deletion tombstone; rejects stale snapshots
   const deletedTeamAt = new Map()
   let monotonicStamp = 0
@@ -1308,6 +1642,194 @@ export default plugin.defineWindow((ctx) => {
     })
   }
 
+  function reassignOptionRow(view, node) {
+    const active = node.selected
+    return ui.option(
+      {
+        key: node.key,
+        label: `${node.name} ${node.id}${node.isCurrent ? " 当前" : ""}${active ? " 已选中" : ""}`,
+        help: node.hat,
+        cursor: "pointer",
+        gap: 10,
+        align: "center",
+        px: 9,
+        py: 8,
+        radius: 6,
+        selected: active,
+        fill: active ? "accent-subtle" : undefined,
+        border: active ? "accent" : undefined,
+        hover: "surface-hover",
+        onPress: view.Handler(() => {
+          reassignState.selected = node.value
+          reassignRefreshView()
+        }),
+      },
+      [
+        ui.box(
+          {
+            key: "radio",
+            w: 14,
+            h: 14,
+            radius: 7,
+            shrink: false,
+            center: true,
+            fill: active ? "accent" : undefined,
+            border: active ? "accent" : "border-strong",
+          },
+          [active ? ui.icon("check-small", { size: 9, color: "text-on-accent" }) : null],
+        ),
+        ui.col({ key: "body", gap: 2, grow: 1, shrink: true }, [
+          ui.row({ key: "head", gap: 6, align: "center", wrap: true }, [
+            ui.text(node.name, { key: "name", size: 12.5, weight: "medium", color: "text-strong", truncate: true, shrink: true }),
+            ui.text(node.id, { key: "id", size: 10.5, mono: true, color: "text-weak", noWrap: true }),
+            ...(node.isCurrent ? [ui.badge({ key: "current", text: "当前", variant: "accent" })] : []),
+          ]),
+          ui.text(node.hat, { key: "hat", size: 11.5, color: "text-weak", truncate: true, wrap: false }),
+        ]),
+      ],
+    )
+  }
+
+  function renderReassignDialog(view, props) {
+    const spec = reassignState.spec || props?.data || null
+    if (!spec) return null
+    const query = reassignState.query
+    const q = query.trim().toLowerCase()
+    const selected = reassignState.selected
+    const version = `reassign:${reassignState.seq}:${spec.taskID}:${spec.seat}:${q}:${selected}:${reassignEditor?.Version?.() ?? 0}`
+    return view.Memo("team-reassign-dialog", version, () => {
+      const current = spec.options.find((item) => item.value === spec.currentRole) || {
+        value: spec.currentRole,
+        name: spec.currentRole,
+        hat: "",
+      }
+      const selectedOption = selected ? spec.options.find((item) => item.value === selected) : null
+      const summaryRole = selectedOption
+        ? `${selectedOption.name}（${selectedOption.value}）`
+        : `${current.name}（${current.value}）`
+      const keepVisible = !q || "保持当前角色".includes(q)
+      const visibleRoles = q
+        ? spec.options.filter((item) =>
+            item.name.toLowerCase().includes(q) ||
+            item.value.toLowerCase().includes(q) ||
+            item.hat.toLowerCase().includes(q),
+          )
+        : spec.options
+      const rows = []
+      if (keepVisible) {
+        rows.push(reassignOptionRow(view, {
+          key: "reassign-option:keep",
+          value: "",
+          name: "保持当前角色",
+          id: spec.currentRole,
+          hat: "不改变角色，仅重新派发新席位",
+          isCurrent: true,
+          selected: selected === "",
+        }))
+        if (visibleRoles.length) {
+          rows.push(ui.box({ key: "reassign-sep", w: "full", h: 1, fill: "border-weak", mx: 5, my: 4 }))
+        }
+      }
+      for (const option of visibleRoles) {
+        rows.push(reassignOptionRow(view, {
+          key: `reassign-option:${option.value}`,
+          value: option.value,
+          name: option.name,
+          id: option.value,
+          hat: option.hat,
+          isCurrent: option.value === spec.currentRole,
+          selected: selected === option.value,
+        }))
+      }
+      if (!rows.length) {
+        rows.push(ui.text("没有匹配的角色", {
+          key: "reassign-empty",
+          size: 12,
+          color: "text-weaker",
+          w: "full",
+          textAlign: "center",
+          py: 18,
+        }))
+      }
+      return ui.col({ key: "reassign-dialog", gap: 0, w: "full" }, [
+        ui.col({ key: "reassign-head", gap: 6, px: 16, pt: 14, pb: 10 }, [
+          ui.row({ key: "title-row", gap: 8, align: "center" }, [
+            ui.text(`改派${spec.seatLabel}`, { key: "title", size: 15, weight: "medium", color: "text-strong" }),
+            ui.box({ key: "fill", grow: 1 }),
+            ui.box(
+              { key: "task-chip", px: 6, py: 1, radius: 5, border: "border-base", fill: "surface-1", shrink: false },
+              [ui.text(`#${spec.taskID}`, { size: 10.5, mono: true, color: "text-weak", noWrap: true })],
+            ),
+          ]),
+          ui.row({ key: "context", gap: 6, align: "center", wrap: true }, [
+            ui.text("当前角色", { key: "context-label", size: 12, color: "text-weak" }),
+            ui.box(
+              { key: "role-tag", gap: 5, align: "center", px: 6, py: 1, radius: 5, border: "border-weak", fill: "surface-1" },
+              [
+                ui.text(current.name, { key: "current-name", size: 11, weight: "medium", color: "text-strong", noWrap: true }),
+                ui.text(current.value, { key: "current-id", size: 10, mono: true, color: "text-weak", noWrap: true }),
+              ],
+            ),
+            ui.text(`· ${spec.retireText}`, { key: "retire", size: 12, color: "text-weak" }),
+          ]),
+          ui.text("选择一个新角色，或保持当前角色仅重新派发新席位。", { key: "desc", size: 12, color: "text-weak" }),
+        ]),
+        ui.box({ key: "reassign-search-wrap", px: 16, pb: 10 }, [
+          reassignEditor
+            ? ui.field({
+                key: "reassign-search",
+                editor: reassignEditor,
+                icon: "magnifying-glass",
+                clearable: Boolean(query),
+                placeholder: "搜索角色名称或角色 id…",
+                size: "small",
+                w: "full",
+                keys: ["Escape"],
+                onSubmit: view.Handler(() => confirmReassign()),
+              })
+            : null,
+        ]),
+        ui.listbox({
+          key: "reassign-options",
+          label: "角色选项",
+          mx: 16,
+          pad: 4,
+          gap: 2,
+          maxH: 300,
+          scrollY: true,
+          border: "border-weak",
+          radius: 8,
+          fill: "bg-base",
+        }, rows),
+        ui.row({ key: "reassign-foot", px: 16, pt: 12, pb: 14, gap: 10, align: "center" }, [
+          ui.col({ key: "summary", gap: 2, grow: 1, shrink: true }, [
+            ui.row({ key: "summary-line", gap: 4, align: "center", wrap: true }, [
+              ui.text("将改派为 ", { key: "summary-prefix", size: 11, color: "text-weaker" }),
+              ui.text(summaryRole, { key: "summary-role", size: 11, weight: "medium", color: "text-base", truncate: true }),
+            ]),
+            ui.text("改派后旧席位会退休，新成员将收到任务提示。", { key: "summary-note", size: 11, color: "text-weaker", truncate: true }),
+          ]),
+          ui.row({ key: "actions", gap: 8, align: "center", shrink: false }, [
+            ui.button({
+              key: "reassign-cancel",
+              text: "取消",
+              variant: "ghost",
+              size: "small",
+              onPress: view.Handler(() => resolveReassign(null)),
+            }),
+            ui.button({
+              key: "reassign-confirm",
+              text: "确认改派",
+              variant: "primary",
+              size: "small",
+              onPress: view.Handler(() => confirmReassign()),
+            }),
+          ]),
+        ]),
+      ])
+    })
+  }
+
   function flowReassignTask(sessionID, taskID, seat, taskItem, expectedRevision) {
     task.spawn(async () => {
       const seatLabel = seat === "owner" ? "实现者" : "审查者"
@@ -1320,30 +1842,47 @@ export default plugin.defineWindow((ctx) => {
           ? roleCanImplement(roleId, entry) && roleId !== "review" && roleId !== reviewerRole
           : roleCanReview(roleId, entry),
       )
-      const options = [
-        { value: "", label: `保持当前角色（${currentRole}）`, description: "不改变角色，仅重新派发新席位" },
-        ...selectable.map((roleId) => {
-          const meta = roleMeta(roleId, entry)
-          return { value: roleId, label: `${meta.label}（${roleId}）`, description: meta.hat }
-        }),
-      ]
-      const initialValue = options.some((item) => item.value === currentRole) ? currentRole : ""
+      const options = selectable.map((roleId) => {
+        const meta = roleMeta(roleId, entry)
+        return { value: roleId, name: meta.label, hat: meta.hat }
+      })
+      const initialValue = selectable.includes(currentRole) ? currentRole : ""
       const spec = {
-        title: `改派${seatLabel} · #${taskID}`,
-        body: `将中断并退休旧${seatLabel}，等待新的成员会话派发。可选择保持当前角色（${currentRole}）或改派为其它角色。`,
-        placeholder: "搜索或选择角色",
-        value: initialValue,
+        seat,
+        seatLabel,
+        taskID,
+        currentRole,
+        retireText: `中断并退休旧${seatLabel}，等待新成员会话派发`,
+        title: `改派${seatLabel}`,
         options,
+        initial: initialValue,
       }
-      const roleInput = typeof Dialog.SelectAsync === "function"
-        ? await Dialog.SelectAsync(spec)
-        : await Dialog.PromptAsync({
-            title: spec.title,
-            body: spec.body,
-            placeholder: `新角色 id（留空保持 ${currentRole}）`,
-            confirmLabel: "继续改派",
-            cancelLabel: "取消",
-          })
+      const useDialog = Boolean(reassignContribution && typeof Dialog.Open === "function")
+      let roleInput
+      if (useDialog) {
+        roleInput = await selectReassignRole(spec)
+      } else {
+        const fallbackOptions = [
+          { value: "", label: `保持当前角色（${currentRole}）`, description: "不改变角色，仅重新派发新席位" },
+          ...options.map((item) => ({ value: item.value, label: `${item.name}（${item.value}）`, description: item.hat })),
+        ]
+        const fallbackSpec = {
+          title: `改派${seatLabel} · #${taskID}`,
+          body: `将中断并退休旧${seatLabel}，等待新的成员会话派发。可选择保持当前角色（${currentRole}）或改派为其它角色。`,
+          placeholder: "搜索或选择角色",
+          value: initialValue,
+          options: fallbackOptions,
+        }
+        roleInput = typeof Dialog.SelectAsync === "function"
+          ? await Dialog.SelectAsync(fallbackSpec)
+          : await Dialog.PromptAsync({
+              title: fallbackSpec.title,
+              body: fallbackSpec.body,
+              placeholder: `新角色 id（留空保持 ${currentRole}）`,
+              confirmLabel: "继续改派",
+              cancelLabel: "取消",
+            })
+      }
       if (roleInput === null || roleInput === undefined) return
       const role = String(roleInput).trim()
       const baseExtra: any = { taskID, seat, reason: "GUI 改派任务", expectedRevision }
@@ -2271,6 +2810,16 @@ export default plugin.defineWindow((ctx) => {
     changed.Fire()
   }
 
+  function activityBodyStateKey(sessionID, key) {
+    return `${rootFor(sessionID) || sessionID || "draft"}:activity:${key}`
+  }
+
+  function toggleActivityBody(sessionID, key) {
+    const stateKey = activityBodyStateKey(sessionID, key)
+    activityBodyExpanded.set(stateKey, !activityBodyExpanded.get(stateKey))
+    changed.Fire()
+  }
+
   function renderCollapsibleSection(view, sessionID, id, title, hint, body) {
     const expanded = isSectionExpanded(sessionID, id)
     return ui.col({ key: `section:${id}`, gap: 6, w: "full", pt: 4 }, [
@@ -2871,32 +3420,98 @@ export default plugin.defineWindow((ctx) => {
         ? items.map((item, index) => {
             const key = item.id || `${item.at}:${item.type}`
             const color = TONE_COLOR[item.tone] || "border-strong"
-            const important = ["warning", "danger", "error", "accent"].includes(item.tone)
             const connected = index < items.length - 1
+            const ev = decomposeActivity(item, team)
+            const taskBadge = ev.taskID
+              ? [ui.badge({ key: `activity-task:${key}`, text: `#${ev.taskID}`, variant: "subtle" })]
+              : []
+            const time = fmtTime(item.at)
+            const rows = ev.compact
+              ? [
+                  ui.row({ key: `activity-compact:${key}`, gap: 6, align: "center", w: "full" }, [
+                    ui.text(ev.title, { size: 12, weight: "regular", color: "text-base", shrink: false }),
+                    ...(ev.tail
+                      ? [
+                          ui.text(ev.tail, {
+                            size: 11,
+                            color: "text-weak",
+                            truncate: true,
+                            grow: 1,
+                            shrink: true,
+                            minW: 0,
+                          }),
+                        ]
+                      : [ui.box({ grow: 1 })]),
+                    ...taskBadge,
+                    ui.text(time, { size: 11, color: "text-faint", tabular: true, shrink: false }),
+                  ]),
+                ]
+              : [
+                  ui.row({ key: `activity-head:${key}`, gap: 5, align: "center", w: "full" }, [
+                    ui.text(ev.title, {
+                      size: 12,
+                      weight: "regular",
+                      color: "text-base",
+                      truncate: true,
+                      shrink: true,
+                      minW: 0,
+                    }),
+                    ...(ev.detail
+                      ? [
+                          ui.text("·", { size: 11, color: "text-faint", shrink: false }),
+                          ui.text(ev.detail, { size: 12, weight: "regular", color: "text-weak", shrink: false }),
+                        ]
+                      : []),
+                    ui.box({ grow: 1 }),
+                    ui.text(time, { size: 11, color: "text-faint", tabular: true, shrink: false }),
+                  ]),
+                  ...(taskBadge.length || ev.meta.length
+                    ? [
+                        ui.row({ key: `activity-meta:${key}`, gap: 6, align: "center", w: "full" }, [
+                          ...taskBadge,
+                          ...ev.meta.map((entry, i) =>
+                            ui.text(entry.text, {
+                              key: `activity-meta-text:${key}:${i}`,
+                              size: 11,
+                              color: entry.color || "text-weak",
+                              shrink: false,
+                            }),
+                          ),
+                        ]),
+                      ]
+                    : []),
+                  ...(ev.body
+                    ? (() => {
+                        const expanded = activityBodyExpanded.get(activityBodyStateKey(sectionSessionID, key)) === true
+                        return [
+                          ui.text(ev.body, {
+                            key: `activity-body-text:${key}`,
+                            size: 12,
+                            weight: "regular",
+                            color: "text-weak",
+                            wrap: true,
+                            ...(expanded ? {} : { maxLines: 2 }),
+                            grow: 1,
+                            shrink: true,
+                            minW: 0,
+                          }),
+                          taskTextAction(view, {
+                            key: `activity-toggle:${key}`,
+                            label: expanded ? `收起动态 ${key}` : `${ev.expandLabel} ${key}`,
+                            text: expanded ? "收起" : ev.expandLabel,
+                            onPress: () => toggleActivityBody(sectionSessionID, key),
+                          }),
+                        ]
+                      })()
+                    : []),
+                ]
             return ui.row({ key, gap: 6, align: "stretch", w: "full" }, [
               timelineGutter(
                 color,
                 connected ? `activity-connector:${key}` : "",
                 connected ? `activity-connector-tail:${key}` : "",
               ),
-              ui.col({ key: `activity-content:${key}`, gap: 3, grow: 1, shrink: true, minW: 0, pb: 4 }, [
-                ui.text(item.text || item.type || "", {
-                  size: 12,
-                  weight: important ? "medium" : "regular",
-                  color: "text-base",
-                  wrap: true,
-                  maxLines: 3,
-                  grow: 1,
-                  shrink: true,
-                  minW: 0,
-                }),
-                ui.row({ key: `activity-meta:${key}`, gap: 5, align: "center", w: "full" }, [
-                  ui.text(fmtTime(item.at), { size: 11, color: "text-faint", tabular: true, shrink: false }),
-                  ...(item.taskID
-                    ? [ui.badge({ key: `activity-task:${key}`, text: `#${item.taskID}`, variant: "subtle" })]
-                    : []),
-                ]),
-              ]),
+              ui.col({ key: `activity-content:${key}`, gap: 3, grow: 1, shrink: true, minW: 0, pb: 4 }, rows),
             ])
           })
         : [renderSectionEmpty("暂无动态。")],
@@ -4276,6 +4891,16 @@ export default plugin.defineWindow((ctx) => {
         }))
     },
   })
+
+  if (typeof ctx.AddDialog === "function" && reassignEditor) {
+    reassignContribution = ctx.AddDialog({
+      id: REASSIGN_DIALOG_ID,
+      title: "改派角色",
+      size: "normal",
+      render: (view, props) => renderReassignDialog(view, props),
+      onDismiss: () => resolveReassign(null),
+    })
+  }
 
   ctx.AddCommand({
     id: "open",

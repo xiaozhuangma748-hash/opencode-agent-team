@@ -29,10 +29,13 @@ interface GuiHarness {
   toasts: { type: string; args: any[] }[]
   openBoardCalls: any[]
   changedFires: number
+  dialogSpec: any
+  openDialog: string | null
   memoVersions: Map<string, string[]>
   eventConnect: ((event: any) => void) | null
   renderPanel: (props: any) => any
   renderBoard: (props: any) => any
+  dialogTree: () => any
   wait: () => Promise<void>
 }
 
@@ -44,6 +47,7 @@ interface GuiOpts {
   confirmReply?: any
   promptReply?: any
   noSelectAsync?: boolean
+  noDialog?: boolean
 }
 
 const tick = async () => {
@@ -100,10 +104,13 @@ function makeGui(handler: (method: string, input: any) => any = () => ({ ok: tru
     toasts: [],
     openBoardCalls: [],
     changedFires: 0,
+    dialogSpec: null,
+    openDialog: null,
     memoVersions: new Map(),
     eventConnect: null,
     renderPanel: null as any,
     renderBoard: null as any,
+    dialogTree: () => state.dialogSpec?.render(view, { data: undefined }),
     wait: tick,
   }
   let version = 0
@@ -112,6 +119,21 @@ function makeGui(handler: (method: string, input: any) => any = () => ({ ok: tru
     Fire() { state.changedFires += 1; version += 1 },
     Version() { return version },
   }
+  const editor = (() => {
+    let text = ""
+    let ver = 0
+    return {
+      Text: () => text,
+      SetText: (next: string) => { text = String(next || ""); ver += 1 },
+      Version: () => ver,
+      Focus: noop,
+      Blur: noop,
+      SelectAll: noop,
+      Changed: { Connect: () => ({ Dispose: noop }) },
+      Submitted: { Connect: () => ({ Dispose: noop }) },
+      KeyPressed: { Connect: () => ({ Dispose: noop }) },
+    }
+  })()
   const reply = (value: any, args: any[]) => (typeof value === "function" ? value(args, state.dialogs.length) : value)
   const services: Record<string, any> = {
     Sessions: {
@@ -151,6 +173,16 @@ function makeGui(handler: (method: string, input: any) => any = () => ({ ok: tru
       Info(...args: any[]) { state.toasts.push({ type: "Info", args }) },
     },
     Dialog: {
+      Open(id: string, data: any) {
+        state.dialogs.push({ method: "Open", args: [id, data] })
+        state.openDialog = id
+      },
+      Close() {
+        state.dialogs.push({ method: "Close", args: [] })
+        state.openDialog = null
+        state.dialogSpec?.onDismiss?.()
+      },
+      IsOpen: (id: string) => state.openDialog === id,
       ...(opts.noSelectAsync ? {} : {
         async SelectAsync(...args: any[]) {
           state.dialogs.push({ method: "SelectAsync", args })
@@ -191,6 +223,13 @@ function makeGui(handler: (method: string, input: any) => any = () => ({ ok: tru
   const ctx = {
     GetService: (name: string) => serviceProxy[name as keyof typeof serviceProxy],
     CreateSignal: () => signal,
+    ...(opts.noDialog ? {} : {
+      CreateEditor: (initial?: string) => { editor.SetText(initial || ""); return editor },
+      AddDialog: (spec: any) => {
+        state.dialogSpec = spec
+        return { Withdraw: noop, Refresh: noop }
+      },
+    }),
     AddSlot: (slot: any) => {
       slots.push(slot)
       return { Withdraw: noop, Refresh: noop }
@@ -465,38 +504,48 @@ describe("ui-tasks-fold: 折叠分区头/正文对齐结构", () => {
   })
 })
 
-describe("ui-tasks-fold: 改派角色改为 Dialog.SelectAsync", () => {
+describe("ui-tasks-fold: 改派角色自定义 team-reassign 对话框", () => {
   const clickReassign = async (gui: GuiHarness, key: string) => {
     gui.renderPanel({ sessionId: ROOT })
     await gui.wait()
     let tree = gui.renderPanel({ sessionId: ROOT })
-    const tasksToggle = byLabel(tree, "已折叠，点击展开").find((n) => String(n.props.label).startsWith("任务 · "))
-    expect(tasksToggle).toBeTruthy()
-    tasksToggle!.props.onPress()
-    tree = gui.renderPanel({ sessionId: ROOT })
+    if (!byKey(tree, "tasks-body")) {
+      const tasksToggle = byLabel(tree, "已折叠，点击展开").find((n) => String(n.props.label).startsWith("任务 · "))
+      expect(tasksToggle).toBeTruthy()
+      tasksToggle!.props.onPress()
+      tree = gui.renderPanel({ sessionId: ROOT })
+    }
     expect(byKey(tree, key)).toBeTruthy()
     byKey(tree, key).props.onPress()
     await gui.wait()
   }
+  const optionKeys = (tree: any) => walk(tree)
+    .map((n) => n.props?.key)
+    .filter((k: any) => typeof k === "string" && k.startsWith("reassign-option:"))
+    .map((k: string) => k.slice("reassign-option:".length))
+  const pickReassign = (gui: GuiHarness, value: string) => {
+    const option = byKey(gui.dialogTree(), `reassign-option:${value}`)
+    expect(option).toBeTruthy()
+    option.props.onPress()
+    byKey(gui.dialogTree(), "reassign-confirm").props.onPress()
+  }
+  const cancelReassign = (gui: GuiHarness) => {
+    byKey(gui.dialogTree(), "reassign-cancel").props.onPress()
+  }
 
   test("实现者选项按模板顺序过滤 review 与当前审查者，保持当前角色不传 role", async () => {
-    const gui = makeGui(() => ({ ok: true, team: makeTeam(), message: "已改派" }), { selectReply: "" })
+    const gui = makeGui(() => ({ ok: true, team: makeTeam(), message: "已改派" }))
     await clickReassign(gui, "reassign-owner:t2")
-    const spec = gui.dialogs.at(-1)
-    expect(spec?.method).toBe("SelectAsync")
-    expect(spec?.args[0]).toMatchObject({
-      title: "改派实现者 · #t2",
-      placeholder: "搜索或选择角色",
-      value: "frontend",
-      options: [
-        { value: "", label: "保持当前角色（frontend）", description: "不改变角色，仅重新派发新席位" },
-        { value: "architect", label: "架构师（architect）", description: "边界、接口、技术方案与风险" },
-        { value: "backend", label: "后端（backend）", description: "服务端逻辑、数据与接口实现" },
-        { value: "frontend", label: "前端（frontend）", description: "界面、交互与客户端实现" },
-        { value: "test", label: "测试/质量（test）", description: "验证策略、测试与质量门禁" },
-        { value: "docs", label: "文档（docs）", description: "使用说明、变更记录与交付文档" },
-      ],
-    })
+    expect(gui.dialogSpec?.id).toBe("team-reassign")
+    expect(gui.dialogs[0]?.method).toBe("Open")
+    expect(gui.dialogs[0]?.args[0]).toBe("team-reassign")
+    expect(gui.dialogs[0]?.args[1]).toMatchObject({ title: "改派实现者", taskID: "t2", currentRole: "frontend", initial: "frontend" })
+    expect(optionKeys(gui.dialogTree())).toEqual(["keep", "architect", "backend", "frontend", "test", "docs"])
+    expect(byText(gui.dialogTree(), "改变角色，仅重新派发新席位").length).toBe(1)
+    expect(byText(gui.dialogTree(), "边界、接口、技术方案与风险").length).toBe(1)
+    expect(byKey(gui.dialogTree(), "reassign-option:frontend").props.fill).toBe("accent-subtle")
+    pickReassign(gui, "keep")
+    await gui.wait()
     expect(gui.rpcCalls.filter((c) => c.method === "reassignTask")).toEqual([{
       method: "reassignTask",
       input: { sessionID: ROOT, taskID: "t2", seat: "owner", reason: "GUI 改派任务", expectedRevision: 7, discardWip: false },
@@ -504,8 +553,10 @@ describe("ui-tasks-fold: 改派角色改为 Dialog.SelectAsync", () => {
   })
 
   test("选择不同角色传 role；初始角色不在可选集时默认空；取消不调用 RPC", async () => {
-    const gui = makeGui(() => ({ ok: true, team: makeTeam(), message: "已改派" }), { selectReply: "test" })
+    const gui = makeGui(() => ({ ok: true, team: makeTeam(), message: "已改派" }))
     await clickReassign(gui, "reassign-owner:t2")
+    pickReassign(gui, "test")
+    await gui.wait()
     expect(gui.rpcCalls.filter((c) => c.method === "reassignTask").at(-1)?.input).toMatchObject({ role: "test" })
 
     const oddGui = makeGui(() => ({ ok: true, team: makeTeam(), message: "已改派" }), {
@@ -513,34 +564,35 @@ describe("ui-tasks-fold: 改派角色改为 Dialog.SelectAsync", () => {
         rootSessionID: sid,
         tasks: [{ id: "t3", title: "异常角色任务", status: "in_progress", ownerRole: "reviewer_unknown", reviewerRole: "review" }],
       }),
-      selectReply: null,
     })
     await clickReassign(oddGui, "reassign-owner:t3")
-    expect(oddGui.dialogs.at(-1)?.args[0].value).toBe("")
+    expect(oddGui.dialogs.at(-1)?.args[1]?.initial).toBe("")
+    expect(byKey(oddGui.dialogTree(), "reassign-option:keep").props.fill).toBe("accent-subtle")
+    cancelReassign(oddGui)
+    await oddGui.wait()
     expect(oddGui.rpcCalls.some((c) => c.method === "reassignTask")).toBe(false)
   })
 
   test("审查者只可保持或选择 review，保持当前角色不传 role", async () => {
-    const gui = makeGui(() => ({ ok: true, team: makeTeam(), message: "已改派" }), { selectReply: "review" })
+    const gui = makeGui(() => ({ ok: true, team: makeTeam(), message: "已改派" }))
     await clickReassign(gui, "reassign-reviewer:t2")
-    expect(gui.dialogs.at(-1)?.args[0]).toMatchObject({
-      title: "改派审查者 · #t2",
-      value: "review",
-      options: [
-        { value: "", label: "保持当前角色（review）", description: "不改变角色，仅重新派发新席位" },
-        { value: "review", label: "审查与安全（review）", description: "独立审查、安全与交付把关" },
-      ],
-    })
+    expect(gui.dialogs[0]?.args[1]).toMatchObject({ title: "改派审查者", taskID: "t2", currentRole: "review", initial: "review" })
+    expect(optionKeys(gui.dialogTree())).toEqual(["keep", "review"])
+    expect(byText(gui.dialogTree(), "独立审查、安全与交付把关").length).toBe(1)
+    expect(byKey(gui.dialogTree(), "reassign-option:review").props.fill).toBe("accent-subtle")
+    pickReassign(gui, "review")
+    await gui.wait()
     expect(gui.rpcCalls.filter((c) => c.method === "reassignTask").at(-1)?.input).not.toHaveProperty("role")
   })
 
   test("精简小队按模板 roles 提供 builder/docs 并排除审查角色", async () => {
     const gui = makeGui(() => ({ ok: true, team: makeTeam(), message: "已改派" }), {
       snapshotTeam: (sid) => makeTeam({ rootSessionID: sid, template: "lean" }),
-      selectReply: "builder",
     })
     await clickReassign(gui, "reassign-owner:t2")
-    expect(gui.dialogs.at(-1)?.args[0].options.map((o: any) => o.value)).toEqual(["", "builder", "docs"])
+    expect(optionKeys(gui.dialogTree())).toEqual(["keep", "builder", "docs"])
+    pickReassign(gui, "builder")
+    await gui.wait()
     expect(gui.rpcCalls.filter((c) => c.method === "reassignTask").at(-1)?.input.role).toBe("builder")
   })
 
@@ -553,33 +605,48 @@ describe("ui-tasks-fold: 改派角色改为 Dialog.SelectAsync", () => {
         return { ok: true, team: makeTeam(), message: "已改派" }
       }
       return { ok: true }
-    }, { selectReply: "backend", confirmReply: true })
+    }, { confirmReply: true })
 
     await clickReassign(gui, "reassign-owner:t2")
+    pickReassign(gui, "backend")
+    await gui.wait()
     expect(gui.dialogs.at(-1)?.args[0].title).toBe("丢弃旧工作树的未提交改动并改派？")
     expect(gui.rpcCalls.filter((c) => c.method === "reassignTask").map((c) => c.input.discardWip)).toEqual([false, true])
     expect(gui.rpcCalls.filter((c) => c.method === "reassignTask").map((c) => c.input.role)).toEqual(["backend", "backend"])
     expect(gui.toasts.some((t) => t.type === "Success")).toBe(true)
 
     const cancelGui = makeGui(() => ({ ok: false, error: "旧工作树存在未提交改动，需 discardWip=true" }), {
-      selectReply: "backend",
       confirmReply: false,
     })
     await clickReassign(cancelGui, "reassign-owner:t2")
+    pickReassign(cancelGui, "backend")
+    await cancelGui.wait()
     expect(cancelGui.rpcCalls.filter((c) => c.method === "reassignTask").length).toBe(1)
   })
 
   test("非 discardWip 失败只给错误 Toast，不进入二次确认，也不重试", async () => {
-    const gui = makeGui(() => ({ ok: false, error: "权限不足，无法改派" }), { selectReply: "backend" })
+    const gui = makeGui(() => ({ ok: false, error: "权限不足，无法改派" }))
     await clickReassign(gui, "reassign-owner:t2")
-    expect(gui.dialogs.map((d) => d.method)).toEqual(["SelectAsync"])
+    pickReassign(gui, "backend")
+    await gui.wait()
+    expect(gui.dialogs.map((d) => d.method)).toEqual(["Open", "Close"])
     expect(gui.rpcCalls.filter((c) => c.method === "reassignTask").length).toBe(1)
     expect(gui.toasts.filter((t) => t.type === "Error").length).toBe(1)
     expect(gui.toasts.some((t) => t.type === "Success")).toBe(false)
   })
 
-  test("宿主缺少 Dialog.SelectAsync 时回退 PromptAsync，留空不传 role", async () => {
+  test("旧宿主无 AddDialog/CreateEditor 时回退 Dialog.SelectAsync/PromptAsync，留空不传 role", async () => {
+    const selectGui = makeGui(() => ({ ok: true, team: makeTeam(), message: "已改派" }), {
+      noDialog: true,
+      selectReply: "test",
+    })
+    await clickReassign(selectGui, "reassign-owner:t2")
+    expect(selectGui.dialogs.map((d) => d.method)).toEqual(["SelectAsync"])
+    expect(selectGui.dialogs[0].args[0]).toMatchObject({ title: "改派实现者 · #t2", value: "frontend" })
+    expect(selectGui.rpcCalls.filter((c) => c.method === "reassignTask").at(-1)?.input.role).toBe("test")
+
     const gui = makeGui(() => ({ ok: true, team: makeTeam(), message: "已改派" }), {
+      noDialog: true,
       noSelectAsync: true,
       promptReply: "",
     })
@@ -595,19 +662,16 @@ describe("ui-tasks-fold: 改派角色改为 Dialog.SelectAsync", () => {
       canImplement: !["review", "test", "docs"].includes(role.id),
       canReview: role.id === "review" || role.id === "test",
     }))
-    const gui = makeGui(() => ({ ok: true, team: makeTeam(), message: "已改派" }), {
-      roles,
-      selectReply: "test",
-    })
+    const gui = makeGui(() => ({ ok: true, team: makeTeam(), message: "已改派" }), { roles })
     await clickReassign(gui, "reassign-owner:t2")
-    expect(gui.dialogs.at(-1)?.args[0].options.map((o: any) => o.value)).toEqual(["", "architect", "backend", "frontend"])
+    expect(optionKeys(gui.dialogTree())).toEqual(["keep", "architect", "backend", "frontend"])
+    cancelReassign(gui)
 
-    const reviewGui = makeGui(() => ({ ok: true, team: makeTeam(), message: "已改派" }), {
-      roles,
-      selectReply: "test",
-    })
+    const reviewGui = makeGui(() => ({ ok: true, team: makeTeam(), message: "已改派" }), { roles })
     await clickReassign(reviewGui, "reassign-reviewer:t2")
-    expect(reviewGui.dialogs.at(-1)?.args[0].options.map((o: any) => o.value)).toEqual(["", "test", "review"])
+    expect(optionKeys(reviewGui.dialogTree())).toEqual(["keep", "test", "review"])
+    pickReassign(reviewGui, "test")
+    await reviewGui.wait()
     expect(reviewGui.rpcCalls.filter((c) => c.method === "reassignTask").at(-1)?.input.role).toBe("test")
   })
 })
