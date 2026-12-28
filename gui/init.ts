@@ -1650,8 +1650,11 @@ export default plugin.defineWindow((ctx) => {
         label: `${node.name} ${node.id}${node.isCurrent ? " 当前" : ""}${active ? " 已选中" : ""}`,
         help: node.hat,
         cursor: "pointer",
-        gap: 10,
+        direction: "row",
         align: "center",
+        justify: "start",
+        w: "full",
+        gap: 10,
         px: 9,
         py: 8,
         radius: 6,
@@ -1678,7 +1681,7 @@ export default plugin.defineWindow((ctx) => {
           },
           [active ? ui.icon("check-small", { size: 9, color: "text-on-accent" }) : null],
         ),
-        ui.col({ key: "body", gap: 2, grow: 1, shrink: true }, [
+        ui.col({ key: "body", gap: 2, grow: 1, shrink: true, align: "start" }, [
           ui.row({ key: "head", gap: 6, align: "center", wrap: true }, [
             ui.text(node.name, { key: "name", size: 12.5, weight: "medium", color: "text-strong", truncate: true, shrink: true }),
             ui.text(node.id, { key: "id", size: 10.5, mono: true, color: "text-weak", noWrap: true }),
