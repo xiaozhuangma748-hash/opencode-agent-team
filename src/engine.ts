@@ -441,6 +441,190 @@ function uniqueStrings(value, max = 24, maxLen = 400) {
   return out
 }
 
+const LITERAL_PROSE_MARKERS = [
+  "（",
+  "）",
+  "…",
+  "<只读",
+  "script over",
+  "validation script",
+  "ocr on",
+  "人工读图核验",
+  "静态扫描脚本",
+  "只读浏览器验证脚本",
+  "文本/图片/页面校验脚本",
+  "stdin(heredoc)",
+  "(read-only",
+  "(v1.3",
+  "(fitz/pypdf",
+  "(字段覆盖检查)",
+  "(断言",
+  "(pil/fitz",
+  "(playwright 只读加载",
+  ".../",
+]
+
+const SHELL_COMMAND_PREFIXES = new Set([
+  "cd",
+  "git",
+  "node",
+  "bun",
+  "bunx",
+  "npm",
+  "npx",
+  "pnpm",
+  "yarn",
+  "python",
+  "python3",
+  "pip",
+  "pip3",
+  "pytest",
+  "grep",
+  "rg",
+  "sed",
+  "awk",
+  "find",
+  "test",
+  "wc",
+  "diff",
+  "ls",
+  "cat",
+  "head",
+  "tail",
+  "sort",
+  "uniq",
+  "cut",
+  "tr",
+  "xargs",
+  "jq",
+  "curl",
+  "wget",
+  "sh",
+  "bash",
+  "zsh",
+  "echo",
+  "printf",
+  "mkdir",
+  "cp",
+  "mv",
+  "rm",
+  "sleep",
+  "touch",
+  "chmod",
+  "stat",
+  "file",
+  "du",
+  "df",
+  "pwd",
+  "which",
+  "id",
+  "date",
+  "uname",
+  "realpath",
+  "dirname",
+  "basename",
+  "env",
+  "timeout",
+  "sqlite3",
+  "tesseract",
+  "swift",
+  "tsc",
+  "deno",
+  "go",
+  "cargo",
+  "make",
+  "perl",
+  "ruby",
+  "true",
+  "false",
+])
+
+function hasUnquotedChineseSeparator(text) {
+  let quote = ""
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (quote) {
+      if (ch === "\\" && quote === "\"") {
+        i++
+        continue
+      }
+      if (ch === quote) quote = ""
+      continue
+    }
+    if (ch === "\"" || ch === "'") {
+      quote = ch
+      continue
+    }
+    if (ch === "；" || ch === "，" || ch === "。") return true
+  }
+  return false
+}
+
+function heredocDelimiter(line) {
+  let quote = ""
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]
+    if (quote) {
+      if (ch === "\\" && quote === "\"") {
+        i++
+        continue
+      }
+      if (ch === quote) quote = ""
+      continue
+    }
+    if (ch === "\"" || ch === "'") {
+      quote = ch
+      continue
+    }
+    if (ch === "<" && line[i - 1] !== "<" && line[i + 1] === "<" && line[i + 2] !== "<") {
+      const match = line.slice(i + 2).match(/^-?[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/)
+      if (match) return match[2]
+    }
+  }
+  return ""
+}
+
+function firstCommandToken(text) {
+  let head = text.split(/\r?\n/)[0].trim()
+  while (true) {
+    const match = head.match(/^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S+)(?:\s+|$)/)
+    if (!match) break
+    head = head.slice(match[0].length)
+  }
+  if (!head) return ""
+  return head.match(/^\S+/)[0]
+}
+
+function isLiteralCommand(command) {
+  const text = String(command || "").trim()
+  if (!text) return "command 不能为空"
+  const lower = text.toLowerCase()
+  for (const marker of LITERAL_PROSE_MARKERS) {
+    if (lower.includes(marker)) return "含描述性文字或占位标记"
+  }
+  if (/python3\s+<(?!<)/.test(text)) return "含描述性文字或占位标记"
+  if (hasUnquotedChineseSeparator(text)) return "含中文标点作为命令分隔符"
+  const firstLine = text.split(/\r?\n/)[0]
+  const delimiter = heredocDelimiter(firstLine)
+  if (delimiter) {
+    const lines = text.split(/\r?\n/)
+    if (lines.length < 2) return "heredoc 缺少脚本正文"
+    if (lines[lines.length - 1].trim() !== delimiter) return "heredoc 末行缺少结束定界符"
+    const body = lines.slice(1, -1)
+    const codeLines = body.filter((item) => {
+      const trimmed = item.trim()
+      return trimmed && !trimmed.startsWith("#")
+    })
+    if (codeLines.length < 3) return "heredoc 正文缺少足够的真实代码"
+  } else if (text.includes("\n")) {
+    return "多行命令必须是完整 heredoc 脚本"
+  }
+  const token = firstCommandToken(text)
+  const tokenName = token.startsWith("/") ? token.split("/").pop() : token
+  if (!SHELL_COMMAND_PREFIXES.has(tokenName)) return "未以常见 shell 可执行命令开头"
+  return ""
+}
+
 function sanitizeEvidence(raw, allowedKinds, opts = {}) {
   if (!Array.isArray(raw) || raw.length === 0) return { error: "至少需要一条结构化证据" }
   if (raw.length > 24) return { error: "证据最多 24 条" }
@@ -456,6 +640,12 @@ function sanitizeEvidence(raw, allowedKinds, opts = {}) {
     const summary = trimText(item.summary, 1200)
     if (!summary) return { error: `第 ${i + 1} 条证据缺少 summary` }
     const command = nonEmptyString(item.command) ? trimText(item.command, 1200) : undefined
+    if (command) {
+      const commandError = isLiteralCommand(command)
+      if (commandError) {
+        return { error: `第 ${i + 1} 条证据 command 必须是可原样执行的字面命令（${commandError}）；请改为字面命令后重新提交` }
+      }
+    }
     let exitCode = item.exitCode
     if (exitCode !== undefined && exitCode !== null) {
       if (typeof exitCode !== "number" || !Number.isFinite(exitCode) || !Number.isInteger(exitCode)) {
