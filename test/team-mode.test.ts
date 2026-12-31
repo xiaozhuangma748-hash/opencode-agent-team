@@ -272,13 +272,13 @@ describe("team-mode: pure helpers", () => {
     expect(normalizeDraftRecord({ version: 1, enabled: false, at: 0, token: "t" })).toBeNull()
   })
 
-  test("filterTeamTools removes all 10 team tools only when disabled", () => {
-    expect(TEAM_TOOL_NAMES.length).toBe(10)
+  test("filterTeamTools removes all 12 team tools only when disabled", () => {
+    expect(TEAM_TOOL_NAMES.length).toBe(12)
     expect(PURE_TEAM_TOOL_NAMES).toEqual(TEAM_TOOL_NAMES)
     const tools = { ...Object.fromEntries(TEAM_TOOL_NAMES.map((n) => [n, {}])), read: {} }
     const filtered = filterTeamTools(tools, false)
     expect(Object.keys(filtered)).toEqual(["read"])
-    expect(Object.keys(tools).length).toBe(11)
+    expect(Object.keys(tools).length).toBe(13)
     expect(filterTeamTools(tools, true)).toBe(tools)
     expect(filterTeamTools(tools, undefined)).toBe(tools)
   })
@@ -379,7 +379,7 @@ describe("team-mode: storage & draft lifecycle", () => {
 })
 
 describe("team-mode: session hooks, hard guards and RPC", () => {
-  test("session hooks filter all 10 tools when disabled, inject guidance in context only, never call exclusive", async () => {
+  test("session hooks filter all 12 tools when disabled, inject guidance in context only, never call exclusive", async () => {
     const { env, engine } = await setup()
     // 防死锁断言：hook 不得触碰 exclusive/snapshot/getStatus
     const origExclusive = (engine as any).exclusive.bind(engine)
@@ -398,7 +398,7 @@ describe("team-mode: session hooks, hard guards and RPC", () => {
     expect(contextEvent.system.length).toBe(2)
     expect(contextEvent.system[1].type).toBe("text")
     expect(contextEvent.system[1].text).toContain("team_create")
-    expect(Object.keys(contextEvent.tools).length).toBe(10)
+    expect(Object.keys(contextEvent.tools).length).toBe(12)
 
     // compaction/generate 仅过滤工具，不注入指引
     const compaction = makeEvent()
@@ -464,7 +464,7 @@ describe("team-mode: session hooks, hard guards and RPC", () => {
     await expect(guard({ tool: "read", sessionID: ROOT })).resolves.toBeUndefined()
     await expect(engine.createTeam(ROOT, { title: "T", brief: "B", acceptanceCriteria: ["ok"] })).rejects.toThrow("已关闭「团队」模式")
 
-    // 所有 3 个 session hook 均过滤全部 10 个 team 工具；关闭模式不注入指引
+    // 所有 3 个 session hook 均过滤全部 12 个 team 工具；关闭模式不注入指引
     for (const kind of ["context", "compaction", "generate"]) {
       const event = makeEvent(ROOT)
       await env.sessionHooks.get(kind)!(event)
@@ -476,7 +476,7 @@ describe("team-mode: session hooks, hard guards and RPC", () => {
     for (const kind of ["context", "compaction", "generate"]) {
       const event = makeEvent(ROOT)
       await env.sessionHooks.get(kind)!(event)
-      expect(Object.keys(event.tools).length).toBe(10)
+      expect(Object.keys(event.tools).length).toBe(12)
       expect(event.system.length).toBe(kind === "context" ? 2 : 1)
     }
   })
@@ -538,6 +538,6 @@ describe("team-mode: session hooks, hard guards and RPC", () => {
     expect(AgentTeamRpc.methods.setDraftTeamMode.input.properties).toHaveProperty("directory")
     expect(AgentTeamRpc.methods.setDraftTeamMode.input.properties).toHaveProperty("enabled")
     expect(AgentTeamRpc.methods.setTeamMode.input.properties).toHaveProperty("enabled")
-    expect(Object.keys(buildTools({} as any)).length).toBe(10)
+    expect(Object.keys(buildTools({} as any)).length).toBe(12)
   })
 })

@@ -255,9 +255,9 @@ export function buildTeamGuidance({ enabled, isRoot, team }) {
     case "active":
     case "blocked":
     case "integration_ready":
-      lines.push("按团队流程推进：只处理阻塞/裁决（team_message、team_report_blocker），补充遗漏用 team_add_task；全部任务通过独立审查后调用 team_finalize 提交最终报告，再由人类验收。")
+      lines.push("按团队流程推进：只处理阻塞/裁决（team_message、team_report_blocker），补充遗漏用 team_add_task；按人类要求撤回/替代旧任务时用 team_cancel_task 或 team_add_task 的 supersedes，需恢复 blocked 任务时用 team_retry_task；全部任务通过独立审查后调用 team_finalize 提交最终报告，再由人类验收。")
       if (team.status === "integration_ready") lines.push("当前全部任务已通过审查，请检查交付并尽快调用 team_finalize。")
-      if (team.status === "blocked") lines.push("当前团队阻塞，请按阻塞原因处理，或用 team_add_task 追加修复任务。")
+      if (team.status === "blocked") lines.push("当前团队阻塞，请按阻塞原因处理，或用 team_add_task 追加（或 supersedes 替代）修复任务；也可按人类要求用 team_retry_task 重试 blocked 任务或 team_cancel_task 取消任务。")
       break
     case "awaiting_acceptance":
     case "completed":

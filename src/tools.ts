@@ -4,6 +4,8 @@ export const TEAM_TOOL_NAMES = [
   "team_create",
   "team_propose_plan",
   "team_add_task",
+  "team_cancel_task",
+  "team_retry_task",
   "team_finalize",
   "team_status",
   "team_message",
@@ -173,7 +175,7 @@ export function buildTools(engine) {
     "1) 对需要实际执行/交付的任务，先自动调用 team_create 创建团队（每个顶层根会话仅一个团队，子智能体会话不能创建）；简单问答可直接回答。",
     "2) 紧接着用 team_propose_plan 提交任务计划（任务必须声明角色、验收标准、依赖、写入范围与必需证据）。",
     "3) 等待人类在团队面板/看板批准计划；批准后引擎自动派发，你无需手动催促。",
-    "4) 执行期间你只处理阻塞/裁决；全部任务审查通过后你会收到集成提醒，检查交付并调用 team_finalize。",
+    "4) 执行期间你只处理阻塞/裁决；需要撤回/替代旧任务时用 team_cancel_task 或 team_add_task 的 supersedes，需恢复 blocked 任务时用 team_retry_task；全部任务审查通过后你会收到集成提醒，检查交付并调用 team_finalize。",
     "5) 人类接受交付后团队完成；被退回或被要求继续交付时，在同一团队用 team_add_task 追加任务重启，不要重复 team_create。",
   ].join("\n")
 
@@ -249,22 +251,88 @@ export function buildTools(engine) {
     {
       name: "team_add_task",
       description: [
-        "在同一根会话已有团队中追加一个任务（用于处理最终验收退回、补充遗漏或交付完成后继续新需求）。仅顶层负责人会话可调用。",
+        "在同一根会话已有团队中追加一个任务（用于处理最终验收退回、补充遗漏、交付完成后继续新需求，或替代旧的阻塞/待派发任务）。仅顶层负责人会话可调用。",
         "团队处于 awaiting_acceptance 或 completed 时，本工具会归档上一份最终报告并重新激活同一团队，无需也不能重复 team_create；cancelled 为终态不可复活。",
         "追加的任务默认进入 pending 并由引擎按计划派发；blockedBy 可引用已有任务或新任务。",
+        "supersedes：可选旧任务 ID 列表，在同一事务内原子取消这些旧任务并标记 supersededBy=新任务 ID（仅允许 blocked/pending/rework；done/in_progress/review/cancelled 拒绝）。存在已完成下游时拒绝；存在未完成下游时必须把这些下游也一并列入 supersedes；新任务 blockedBy 不能引用被替代任务。旧任务保留审计记录（status=cancelled、cancelReason、cancelAt、supersededBy）。",
       ].join("\n"),
       input: objectSchema(
         {
           task: taskObject,
+          supersedes: strArray("可选：要替代并原子取消的旧任务 ID 列表（仅 blocked/pending/rework，需显式包含全部未完成下游）"),
         },
         ["task"],
       ),
       options: { codemode: false },
       execute: async (args, context) => {
         try {
-          const result = await engine.addTask(context.sessionID, { task: args.task })
+          const result = await engine.addTask(context.sessionID, { task: args.task, supersedes: args.supersedes })
+          const superseded = result.supersededTaskIDs?.length ? `\nsuperseded=${result.supersededTaskIDs.join(",")}` : ""
           return {
-            content: `${result.message}\nteamID=${result.team.id} tasks=${result.team.tasks.map((t) => `${t.id}:${t.status}`).join(", ")}`,
+            content: `${result.message}${superseded}\nteamID=${result.team.id} tasks=${result.team.tasks.map((t) => `${t.id}:${t.status}`).join(", ")}`,
+          }
+        } catch (error) {
+          return { content: errorText(error) }
+        }
+      },
+    },
+    {
+      name: "team_cancel_task",
+      description: [
+        "取消任务（仅顶层根会话负责人可调用；用于人类要求取消/调整计划）。旧任务保留审计记录（status=cancelled、cancelReason、cancelAt），不会物理删除。",
+        "done 任务拒绝；cancelled 幂等返回成功。存在下游依赖任务时必须传 cascade=true 一并取消；若下游已完成则拒绝。会中断并退休对应成员会话。",
+        "若下游任务被取消后团队没有任何已完成任务，团队会进入 blocked 且不能提交最终报告。",
+      ].join("\n"),
+      input: objectSchema(
+        {
+          taskID: str("要取消的任务 ID"),
+          reason: str("取消原因（可选，最多 1000 字；默认「人类取消任务」）"),
+          cascade: { type: "boolean", description: "是否级联取消下游依赖任务（默认 false）" },
+          expectedRevision: int("可选乐观锁：仅当团队当前 revision 等于该值时执行"),
+        },
+        ["taskID"],
+      ),
+      options: { codemode: false },
+      execute: async (args, context) => {
+        try {
+          const result = await engine.cancelTask(context.sessionID, args)
+          if (!result.ok) {
+            const lines = [`错误：${result.error}`]
+            if (Array.isArray(result.affectedTaskIDs) && result.affectedTaskIDs.length) {
+              lines.push(`受影响任务：${result.affectedTaskIDs.join("、")}`)
+              if (!args.cascade) lines.push("如确认一并取消下游依赖任务，请传 cascade=true 后重试。")
+            }
+            return { content: lines.join("\n") }
+          }
+          return {
+            content: `${result.message}\nteamID=${result.team.id} status=${result.team.status} tasks=${result.team.tasks.map((t) => `${t.id}:${t.status}`).join(", ")}`,
+          }
+        } catch (error) {
+          return { content: errorText(error) }
+        }
+      },
+    },
+    {
+      name: "team_retry_task",
+      description: [
+        "重试 blocked 任务（仅顶层根会话负责人可调用；用于人类要求继续或恢复阻塞任务）。",
+        "仅允许 blocked 任务；合并冲突任务会校验冲突文件是否在 writeScopes 内，并行审查阶段阻塞会清理旧审查快照并重新派发独立审查；其他任务恢复为 pending/rework 并重新派发。",
+        "子会话/团队成员不能调用；retryCount 会递增且没有次数上限。",
+      ].join("\n"),
+      input: objectSchema(
+        {
+          taskID: str("要重试的 blocked 任务 ID"),
+        },
+        ["taskID"],
+      ),
+      options: { codemode: false },
+      execute: async (args, context) => {
+        try {
+          const result = await engine.retryTask(context.sessionID, args.taskID)
+          if (!result.ok) return { content: `错误：${result.error}` }
+          const task = result.team?.tasks?.find((item) => item.id === args.taskID)
+          return {
+            content: `${result.message || `已重试任务 ${args.taskID}`}\nteamID=${result.team.id} status=${result.team.status} task=${args.taskID}:${task?.status || "unknown"}`,
           }
         } catch (error) {
           return { content: errorText(error) }

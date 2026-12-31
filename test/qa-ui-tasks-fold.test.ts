@@ -452,17 +452,30 @@ describe("ui-tasks-fold: 折叠分区头/正文对齐结构", () => {
     expect(messageRow.children[1].props).toMatchObject({ grow: 1, shrink: true, minW: 0 })
     expect(messageRow.children[1].children[0].children.at(-1).text).toMatch(/^\d{2}:\d{2}$/)
 
-    const activityRow = byKey(tree, "activity-body").children[0]
+    const activityGroup = byKey(tree, "activity-body").children[0]
+    expect(activityGroup.props.key).toBe("activity-group:team")
+    expect(byKey(activityGroup, "activity-group-head:team")).toBeTruthy()
+    const activityBody = byKey(activityGroup, "activity-group-body:team")
+    expect(activityBody.props.pt).toBe(4)
+    // 组内容包装可能包含 activity-flow-track/flow overlay，按 key 取活动行
+    const activityRow = activityBody.children.find((node: any) => node.props?.key === "a1")
+    expect(activityRow.props.key).toBe("a1")
+    expect(activityRow.props.px).toBe(5)
     expect(activityRow.props.gap).toBe(6)
     expect(activityRow.props.align).toBe("stretch")
+    expect(activityRow.props.pt).toBeUndefined()
+    expect(activityRow.props.pb).toBeUndefined()
     const activityGutter = activityRow.children[0]
     expect(activityGutter.props).toMatchObject({ w: 12, align: "center", shrink: false })
     expect(activityGutter.props.h).toBeUndefined()
-    // 动态圆点与消息圆点共用 12px 居中槽，首行基线一致；连接线在槽下方随行高拉伸
+    // 动态圆点与消息圆点共用 12px 居中槽，首行基线一致；行容器无纵向 padding，连接线在 gutter 内随整行高度拉伸接到下一行圆点。
     const activityDotSlot = activityGutter.children[0]
     expect(activityDotSlot.props).toMatchObject({ w: 12, h: 12, align: "center", justify: "center", shrink: false })
     expect(activityDotSlot.children[0].props).toMatchObject({ w: 6, h: 6, radius: 3 })
-    expect(activityRow.children[1].props).toMatchObject({ grow: 1, shrink: true, minW: 0 })
+    // 行间距移到内部 activity-content 列（pt/pb 4），不再由行容器承担。
+    expect(activityRow.children[1].props).toMatchObject({
+      key: "activity-content:a1", grow: 1, shrink: true, minW: 0, pt: 4, pb: 4,
+    })
 
     // 空态同样保留 12px 前导槽与右边缘
     const emptyGui = makeGui(() => ({ ok: true }), {

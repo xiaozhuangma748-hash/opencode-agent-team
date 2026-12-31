@@ -1,6 +1,37 @@
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
 
+// 侧栏、侧栏设置页与头像引擎作为独立模块引入：bun build 会静态打包这些模块；
+// 旧宿主/源码级 mock（new Function 环境没有 require）下降级为空，保证既有面板与看板不回归。
+declare const require: ((id: string) => any) | undefined
+function loadSidebarUI() {
+  if (typeof require !== "function") return null
+  try {
+    return require("./sidebar.ts")
+  } catch (_) {
+    return null
+  }
+}
+function loadSidebarSettingsUI() {
+  if (typeof require !== "function") return null
+  try {
+    return require("./sidebar-settings.ts")
+  } catch (_) {
+    return null
+  }
+}
+function loadAvatarEngine() {
+  if (typeof require !== "function") return null
+  try {
+    return require("./avatar-picker.ts")
+  } catch (_) {
+    return null
+  }
+}
+const sidebarUI = loadSidebarUI()
+const sidebarSettingsUI = loadSidebarSettingsUI()
+const avatarEngine = loadAvatarEngine()
+
 const POLL_SECONDS = 2
 const WANTED_TTL = 20000
 const CLOCK_BUCKET = 5000
@@ -28,6 +59,51 @@ const TEMPLATE_FALLBACK = {
   "high-risk": "高风险小队",
 }
 
+const DEFAULT_SIDEBAR_GUI = {
+  layout: "awake",
+  names: {},
+  fill: {},
+  needsPlace: "above",
+  needsSize: "small",
+  news: "words",
+  size: "medium",
+}
+const SIDEBAR_LAYOUTS_GUI = [
+  "chats", "names", "status", "awake", "pile", "starters", "recent", "grid", "teams", "spotlight", "orbit", "dock",
+]
+const AVATAR_MATERIALS_GUI = ["flat", "solid", "glass", "metal", "plush", "sticker", "matrix"]
+const DEFAULT_ROLE_AVATARS_GUI = {
+  architect: { avatarId: "brain", material: "solid", color: "#1f7cf2" },
+  backend: { avatarId: "bloub:hexagon:neutral", material: "flat", color: "#14b3a5" },
+  frontend: { avatarId: "bloub:squircle:happy", material: "flat", color: "#8b5cf6" },
+  test: { avatarId: "magnifier", material: "glass", color: "#1fbf68" },
+  review: { avatarId: "shield", material: "metal", color: "#ff6a1a" },
+  docs: { avatarId: "book", material: "solid", color: "#f8a01c" },
+  builder: { avatarId: "plush:nexo:own", material: "plush", color: "#14b3a5" },
+}
+
+const MEMBER_ACTION_CHOICES_GUI = [
+  "auto",
+  "typing",
+  "review-paper",
+  "terminal",
+  "blueprint",
+  "writing",
+  "testing",
+  "design",
+  "inspect",
+  "off",
+]
+const DEFAULT_MEMBER_ACTIONS_GUI = {
+  architect: "auto",
+  backend: "auto",
+  frontend: "auto",
+  test: "auto",
+  review: "auto",
+  docs: "auto",
+  builder: "auto",
+}
+
 const DEFAULT_SETTINGS_GUI = {
   defaultTemplate: "standard",
   maxConcurrency: 4,
@@ -38,11 +114,68 @@ const DEFAULT_SETTINGS_GUI = {
   sandboxNetwork: "deny",
   sandboxGitWrites: "off",
   roleModels: {},
+  sidebar: DEFAULT_SIDEBAR_GUI,
+  memberAvatars: DEFAULT_ROLE_AVATARS_GUI,
+  memberActions: DEFAULT_MEMBER_ACTIONS_GUI,
 }
 
 const SANDBOX_MODE_VALUES = ["off", "auto", "read-only", "workspace-write"]
 const SANDBOX_NETWORK_VALUES = ["deny", "allow"]
 const SANDBOX_GIT_WRITE_VALUES = ["off", "narrow"]
+
+function normalizeSidebarSettingsGUI(input) {
+  const raw = input && typeof input === "object" && !Array.isArray(input) ? input : {}
+  const flags = (value) => {
+    const out = {}
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      for (const key of SIDEBAR_LAYOUTS_GUI) {
+        if (typeof value[key] === "boolean") out[key] = value[key]
+      }
+    }
+    return out
+  }
+  const pick = (value, allowed, fallback) => (typeof value === "string" && allowed.includes(value) ? value : fallback)
+  const savedLayout = typeof raw.layout === "string" ? raw.layout.trim() : ""
+  const base = sidebarUI && typeof sidebarUI.normalizeSidebarSettings === "function"
+    ? sidebarUI.normalizeSidebarSettings(raw)
+    : {
+      layout: pick(savedLayout === "cards" ? "grid" : savedLayout, SIDEBAR_LAYOUTS_GUI, DEFAULT_SIDEBAR_GUI.layout),
+      names: flags(raw.names),
+      fill: flags(raw.fill),
+      needsPlace: pick(raw.needsPlace, ["above", "below"], DEFAULT_SIDEBAR_GUI.needsPlace),
+      needsSize: pick(raw.needsSize, ["small", "large"], DEFAULT_SIDEBAR_GUI.needsSize),
+      news: pick(raw.news, ["words", "icon", "off"], DEFAULT_SIDEBAR_GUI.news),
+      size: pick(raw.size, ["small", "medium", "large"], DEFAULT_SIDEBAR_GUI.size),
+    }
+  // 与 engine sanitizeSidebarSettings 对齐：names/fill 仅保留 12 种合法布局键。
+  return { ...base, names: flags(base.names), fill: flags(base.fill) }
+}
+
+function normalizeMemberAvatarsGUI(input) {
+  const raw = input && typeof input === "object" && !Array.isArray(input) ? input : {}
+  const out = {}
+  for (const role of Object.keys(ROLE_FALLBACK)) {
+    const fallback = DEFAULT_ROLE_AVATARS_GUI[role] || { avatarId: "cat", material: "solid", color: "#1f7cf2" }
+    const item = raw[role] && typeof raw[role] === "object" && !Array.isArray(raw[role]) ? raw[role] : {}
+    const trimmed = typeof item.avatarId === "string" ? item.avatarId.trim() : ""
+    const avatarId =
+      trimmed && trimmed.length <= 64 && !/[\u0000-\u001f\u007f]/.test(trimmed) ? trimmed : fallback.avatarId
+    const material = AVATAR_MATERIALS_GUI.includes(item.material) ? item.material : fallback.material
+    const color = typeof item.color === "string" && /^#[0-9a-fA-F]{6}$/.test(item.color) ? item.color : fallback.color
+    out[role] = { avatarId, material, color }
+  }
+  return out
+}
+
+function normalizeMemberActionsGUI(input) {
+  const raw = input && typeof input === "object" && !Array.isArray(input) ? input : {}
+  const out = {}
+  for (const role of Object.keys(ROLE_FALLBACK)) {
+    const value = raw[role]
+    out[role] = typeof value === "string" && MEMBER_ACTION_CHOICES_GUI.includes(value) ? value : "auto"
+  }
+  return out
+}
 
 function normalizeGuiSettings(settings) {
   const source = settings && typeof settings === "object" ? settings : {}
@@ -57,7 +190,32 @@ function normalizeGuiSettings(settings) {
     sandboxGitWrites: SANDBOX_GIT_WRITE_VALUES.includes(source.sandboxGitWrites)
       ? source.sandboxGitWrites
       : DEFAULT_SETTINGS_GUI.sandboxGitWrites,
+    sidebar: normalizeSidebarSettingsGUI(source.sidebar),
+    memberAvatars: normalizeMemberAvatarsGUI(source.memberAvatars),
+    memberActions: normalizeMemberActionsGUI(source.memberActions),
   }
+}
+
+function teamsSummarySignature(teams) {
+  return (Array.isArray(teams) ? teams : [])
+    .map((team) => {
+      if (!team || !team.id) return ""
+      const needs = team.needs && typeof team.needs === "object" ? team.needs : {}
+      const gates = Array.isArray(needs.pendingGates)
+        ? needs.pendingGates.map((gate) => `${gate?.taskID || ""}:${gate?.role || ""}`).join(",")
+        : ""
+      const members = Array.isArray(team.members)
+        ? team.members.map((m) => `${m?.id || ""}:${m?.status || ""}:${m?.taskID || ""}`).join(",")
+        : ""
+      return [
+        team.id, team.rootSessionID || "", team.status || "", team.planStatus || "",
+        String(team.revision ?? ""), String(team.updatedAt ?? ""),
+        needs.awaitingPlan ? "1" : "0", needs.awaitingAcceptance ? "1" : "0",
+        needs.blocked ? "1" : "0", needs.dispatchPaused ? "1" : "0",
+        gates, members,
+      ].join("~")
+    })
+    .join("|")
 }
 
 const TEAM_STATUS = {
@@ -467,25 +625,151 @@ function roleCanReview(roleId, entry) {
 }
 
 // 12px 固定槽放置圆点，正文与标题文字同起点（px:5 + 12 + gap:6 = 23）。
-function sectionGutter(fill) {
+// 活动行也使用 px:5，故 gutter 中心 5 + 12/2 = 11 与组头 chevron 中心完全一致。
+function sectionGutter(fill, loop) {
   return ui.box(
     { w: SECTION_GUTTER, h: SECTION_GUTTER, align: "center", justify: "center", shrink: false },
-    [ui.box({ w: 6, h: 6, radius: 3, fill })],
+    [ui.box({ w: 6, h: 6, radius: 3, fill, ...(loop ? { loop } : {}) })],
   )
 }
 
 // 时间线状态槽：顶部 12px 槽与 sectionGutter 同基线放 6px 状态点，
 // 下方连接线随行高 grow:1 撑满整行，并以 3px 尾段衔接下一行圆点（行间距由正文 pb 提供）。
-function timelineGutter(fill, connectorKey, tailKey) {
+// 行级只保留静态元素：运行点闪烁仅加在最靠上的可见运行中分组首行圆点，
+// 连续流光由组级 pinned 轨道承载（loop 只加在 in-flow 子节点，不碰 pin / ui.image）。
+function timelineGutter(fill, connectorKey, tailKey, opts = {}) {
   return ui.col({ w: SECTION_GUTTER, align: "center", shrink: false }, [
-    sectionGutter(fill),
+    sectionGutter(fill, opts.blink ? "blink:1.2:0.25" : ""),
     ...(connectorKey
       ? [
-          ui.box({ key: connectorKey, w: 1, radius: 1, fill: "border-weak", grow: 1, shrink: false }),
+          ui.col(
+            {
+              key: connectorKey,
+              w: 1,
+              radius: 1,
+              fill: "border-weak",
+              grow: 1,
+              shrink: false,
+              clip: true,
+              align: "center",
+              justify: "end",
+            },
+            [],
+          ),
           ui.box({ key: tailKey, w: 1, h: 3, radius: 1, fill: "border-weak", shrink: false }),
         ]
       : []),
   ])
+}
+
+// 团队处于活跃状态且仍有运行中/待审批工作时，最近动态时间线允许运行效果。
+function activityTimelineRunning(team) {
+  if (!team || team.status !== "active") return false
+  const tasks = Array.isArray(team.tasks) ? team.tasks : []
+  if (tasks.some((task) => task && ["in_progress", "review", "rework"].includes(task.status))) return true
+  if (team.planStatus === "awaiting_approval") return true
+  if (tasks.some((task) => task && task.requiresApproval && !task.gateApproved && task.status !== "done" && task.status !== "cancelled")) return true
+  const needs = team.needs
+  if (needs && (needs.awaitingPlan || (Array.isArray(needs.pendingGates) && needs.pendingGates.length > 0))) return true
+  return false
+}
+
+// 只有运行中的分组才有流光/闪烁：有 taskID 的分组看对应任务是否 in_progress/review/rework；
+// 团队级分组看是否存在待审批计划或待确认门禁；已完成/取消任务与常态团队组保持静态。
+function activityGroupRunning(team, group, timelineRunning) {
+  if (!timelineRunning) return false
+  if (group.taskID) {
+    const task = (Array.isArray(team?.tasks) ? team.tasks : []).find((entry) => entry && entry.id === group.taskID)
+    return Boolean(task && ["in_progress", "review", "rework"].includes(task.status))
+  }
+  const needs = team?.needs
+  return Boolean(
+    team?.planStatus === "awaiting_approval"
+    || needs?.awaitingPlan
+    || (Array.isArray(needs?.pendingGates) && needs.pendingGates.length > 0),
+  )
+}
+
+// 动态内容列与组内容包装的纵向留白（行容器无 pt/pb，间距移到 activity-content 的 pt/pb 4，组头下 pt 4）。
+const ACTIVITY_ROW_PAD_Y = 4
+const ACTIVITY_BODY_PAD_TOP = 4
+// 12px 状态槽中心相对行顶的偏移：行无 pt，仅槽中心 6（竖线 gutter 撑满整行并接到下一行圆点）。
+const ACTIVITY_DOT_FROM_ROW_TOP = 6
+// 流光绿色：比 status-success 更亮的绿色，用于组级连续流光光带。
+const ACTIVITY_FLOW_COLOR = "#86efac"
+
+// 按动态内容估算行高，用于组级连续流光的轨道跨度、滑动距离与时长估算（含行 pt/pb）。
+function activityFlowDistance(ev, expanded) {
+  if (ev.compact) return 28 + ACTIVITY_ROW_PAD_Y
+  let height = 20
+  if (ev.taskID || (Array.isArray(ev.meta) && ev.meta.length > 0)) height += 17
+  if (ev.body) {
+    const charsPerLine = 24
+    const totalLines = Math.max(1, Math.ceil(String(ev.body).length / charsPerLine))
+    const lines = expanded ? totalLines : Math.min(2, totalLines)
+    height += lines * 18 + 18
+  }
+  return Math.max(28, Math.min(140, height + 8)) + ACTIVITY_ROW_PAD_Y
+}
+
+// 组级流光柔光渡光：三层同色光带自上而下叠加（拖尾渐隐 + 中层 + 底部亮核），
+// 总高 40px，观感向宿主 ui.shimmer 的「高光扫过」靠拢，不再是短硬竖条。
+const ACTIVITY_FLOW_LAYERS = [
+  { key: "tail", h: 18, opacity: 0.18 },
+  { key: "mid", h: 12, opacity: 0.42 },
+  { key: "core", h: 10, opacity: 1 },
+]
+const ACTIVITY_FLOW_HEIGHT = ACTIVITY_FLOW_LAYERS.reduce((sum, layer) => sum + layer.h, 0)
+
+// 组级连续流光：pinned 轨道与活动行 gutter 同列（left:5、w:12、align:center），
+// 从组内第一个圆点中心（top:bodyPt+槽中心6=10）连续向下流到最后一个圆点中心（bottom:lastH-6）。
+// 唯一 in-flow 流光容器带唯一 slide 正 dy 从顶边进入并滑出底边，clip 保证不越过组边界，
+// loop 只加在 in-flow 容器上，绝不挂在 pin 节点或 ui.image 上。
+function activityGroupFlowOverlay(groupKey, heights) {
+  const totalH = heights.reduce((sum, h) => sum + h, 0)
+  const lastH = heights[heights.length - 1] || 28 + ACTIVITY_ROW_PAD_Y
+  const spanH = Math.max(24, totalH - lastH)
+  const flowDy = spanH + ACTIVITY_FLOW_HEIGHT
+  // 放慢到约原来一半速度：每 30px 约 1 秒，下限 3 秒、上限放宽到 12 秒。
+  const seconds = Math.max(3, Math.min(12, Math.round((flowDy / 30) * 10) / 10))
+  return ui.col(
+    {
+      key: `activity-flow-track:${groupKey}`,
+      pin: {
+        left: 5,
+        top: ACTIVITY_BODY_PAD_TOP + ACTIVITY_DOT_FROM_ROW_TOP,
+        bottom: Math.max(0, lastH - ACTIVITY_DOT_FROM_ROW_TOP),
+      },
+      w: SECTION_GUTTER,
+      align: "center",
+      justify: "start",
+      clip: true,
+      shrink: false,
+    },
+    [
+      ui.col(
+        {
+          key: `activity-flow:${groupKey}`,
+          w: 1,
+          align: "center",
+          justify: "start",
+          gap: 0,
+          shrink: false,
+          loop: `slide:${seconds}:0:${flowDy}`,
+        },
+        ACTIVITY_FLOW_LAYERS.map((layer) =>
+          ui.box({
+            w: 1,
+            h: layer.h,
+            fill: ACTIVITY_FLOW_COLOR,
+            opacity: layer.opacity,
+            shrink: false,
+            ...(layer.key === "core" ? { radius: 1 } : {}),
+          }),
+        ),
+      ),
+    ],
+  )
 }
 
 function teamStatus(team) {
@@ -570,6 +854,70 @@ export default plugin.defineWindow((ctx) => {
   })()
 
   const changed = ctx.CreateSignal()
+
+  // 头像引擎需要宿主图片服务；服务缺失时降级为空（仍可使用 data URL 渲染）。
+  try {
+    if (avatarEngine && typeof avatarEngine.setAvatarImages === "function") {
+      const Images = ctx.GetService("Images")
+      if (Images) {
+        avatarEngine.setAvatarImages(Images)
+      }
+    }
+  } catch (_) {
+    // 兼容旧宿主/mock：无 Images 服务时头像引擎降级不崩溃
+  }
+
+  // 侧栏摘要缓存与“需要你”审批提示（仅本窗口内存，不持久化）。
+  const sidebarTeamsState = { list: [], signature: "" }
+  const approvalSeen = new Set()
+
+  function notifyApprovalToast(title, message) {
+    // 宿主 Toast 契约：位置参数 Toast.Info(title, description)，提示正文包含团队名。
+    try {
+      if (typeof Toast?.Info === "function") {
+        Toast.Info(title, message)
+        return
+      }
+      if (typeof Toast?.Show === "function") {
+        Toast.Show({ title, description: message, variant: "default" })
+      }
+    } catch (_) {}
+  }
+
+  // 按团队粒度合并待审批/高风险门禁：一次状态跃迁最多弹一条 Toast，
+  // 本地 Set 记录已提示过的团队状态键，离开待审批后清除以便下次重新提示。
+  function checkApprovalToasts(teams) {
+    const active = new Set()
+    const current = new Map()
+    for (const team of teams) {
+      if (!team || !team.id) continue
+      const needs = team.needs && typeof team.needs === "object" ? team.needs : {}
+      const gates = (Array.isArray(needs.pendingGates) ? needs.pendingGates : [])
+        .filter((gate) => gate && gate.taskID)
+        .map((gate) => String(gate.taskID))
+        .sort()
+      if (!needs.awaitingPlan && gates.length === 0) continue
+      const key = `${team.id}|${needs.awaitingPlan ? "plan" : "gates"}|${gates.join(",")}`
+      current.set(team.id, key)
+      active.add(key)
+      if (approvalSeen.has(key)) continue
+      const title = team.title || "智能体团队"
+      let headline = "需要你批准计划"
+      let detail = `${title}：计划等待批准`
+      if (needs.awaitingPlan && gates.length > 0) {
+        detail += ` / ${gates.length} 个高风险任务待确认（#${gates[0]}）`
+      } else if (!needs.awaitingPlan && gates.length > 0) {
+        headline = "需要你确认高风险任务"
+        detail = `${title}：${gates.length} 个高风险任务待确认（#${gates[0]}）`
+      }
+      notifyApprovalToast(headline, detail)
+    }
+    for (const key of [...approvalSeen]) {
+      const teamId = String(key).split("|")[0]
+      if (current.get(teamId) !== key) approvalSeen.delete(key)
+    }
+    for (const key of active) approvalSeen.add(key)
+  }
 
   // ---------- 改派角色对话框（自定义 team-reassign modal） ----------
   const REASSIGN_DIALOG_ID = "team-reassign"
@@ -732,6 +1080,8 @@ export default plugin.defineWindow((ctx) => {
   const sectionExpanded = new Map()
   // root/session + activity key -> expanded boolean (defaults to collapsed)
   const activityBodyExpanded = new Map()
+  // sectionSessionID + group key -> collapsed boolean (defaults to expanded)
+  const activityGroupCollapsed = new Map()
   // root session id -> { stamp, at } deletion tombstone; rejects stale snapshots
   const deletedTeamAt = new Map()
   let monotonicStamp = 0
@@ -754,6 +1104,8 @@ export default plugin.defineWindow((ctx) => {
   const boardStatusFilters = new Map()
   const BOARD_PANEL_DEFAULT_WIDTH = 720
   let lastListTeams = 0
+  let listTeamsInflight = false
+  let pendingForceRefresh = false
 
   function logOnce(key, message) {
     if (loggedErrors.has(key)) return
@@ -1001,8 +1353,14 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function refreshTeamsDirectory(force = false) {
+    if (listTeamsInflight) {
+      // 强制刷新抵达时若已有在途请求，标记补刷，避免被 3s 节流吞掉。
+      if (force) pendingForceRefresh = true
+      return
+    }
     if (!force && Date.now() - lastListTeams < 3000) return
     lastListTeams = Date.now()
+    listTeamsInflight = true
     const settingsEditSeqAtRequest = settingsState.editSeq
     const loadSeqAtRequest = settingsState.loadSeq
     task.spawn(async () => {
@@ -1019,9 +1377,23 @@ export default plugin.defineWindow((ctx) => {
           alias.set(item.rootSessionID, item.rootSessionID)
           if (!teamCache.get(item.rootSessionID)) scheduleFetch(item.rootSessionID, true)
         }
-        changed.Fire()
+        // 侧栏摘要做 diff：相同数据不重复 Fire，避免按帧重绘与重复 Toast。
+        const teams = json.teams.filter((item) => item && typeof item === "object" && item.id)
+        const signature = teamsSummarySignature(teams)
+        if (signature !== sidebarTeamsState.signature) {
+          sidebarTeamsState.list = teams
+          sidebarTeamsState.signature = signature
+          checkApprovalToasts(teams)
+          changed.Fire()
+        }
       } catch (error) {
         logOnce("listTeams", String(error?.message || error))
+      } finally {
+        listTeamsInflight = false
+        if (pendingForceRefresh) {
+          pendingForceRefresh = false
+          refreshTeamsDirectory(true)
+        }
       }
     })
   }
@@ -1048,6 +1420,39 @@ export default plugin.defineWindow((ctx) => {
     if (!sessionID) return
     Layout.TogglePanel("team", { sessionId: sessionID })
     scheduleFetch(sessionID, true)
+  }
+
+  // 只打开团队面板，不切换当前消息/会话（侧栏点击团队入口不再跳进聊天）。
+  function openTeamPanel(sessionID) {
+    if (!sessionID) return
+    try {
+      Layout.OpenPanel("team", { sessionId: sessionID, mode: "open" })
+    } catch (_) {
+      openSession(sessionID)
+    }
+    scheduleFetch(sessionID, true)
+  }
+
+  let teamPanelContribution = null
+  let settingsContribution = null
+
+  // 面板里用完整团队对象补齐侧栏摘要所需的 needs 字段。
+  function teamSummaryForWall(team) {
+    const tasks = Array.isArray(team?.tasks) ? team.tasks : []
+    const gates = tasks
+      .filter((task) => task && task.requiresApproval && !task.gateApproved && task.status !== "done" && task.status !== "cancelled")
+      .map((task) => ({ taskID: task.id, title: task.title, role: task.role }))
+    const terminal = team?.status === "completed" || team?.status === "cancelled"
+    return {
+      ...team,
+      needs: {
+        awaitingPlan: !terminal && team?.planStatus === "awaiting_approval",
+        pendingGates: gates,
+        awaitingAcceptance: team?.status === "awaiting_acceptance",
+        blocked: team?.status === "blocked",
+        dispatchPaused: Boolean(team?.dispatchPaused),
+      },
+    }
   }
 
   // ---------- mutations ----------
@@ -1094,6 +1499,14 @@ export default plugin.defineWindow((ctx) => {
       pending.delete(root)
       changed.Fire()
       if (!(opts.skipRefresh && succeeded)) scheduleFetch(sessionID, true)
+      // 审批/退回/门禁/验收等会改变 needs 摘要：动作完成后强制补刷侧栏，避免计数滞后。
+      if (succeeded && (
+        method === "approvePlan" ||
+        method === "rejectPlan" ||
+        method === "approveTaskGate" ||
+        method === "acceptFinal" ||
+        method === "finalize"
+      )) refreshTeamsDirectory(true)
     }
   }
 
@@ -2080,6 +2493,34 @@ export default plugin.defineWindow((ctx) => {
     saveSettings(next)
   }
 
+  function updateSidebarSetting(patch) {
+    const cur = normalizeGuiSettings(settingsState.data)
+    const sidebar = normalizeSidebarSettingsGUI({ ...(cur.sidebar || {}), ...(patch || {}) })
+    saveSettings({ ...cur, sidebar })
+  }
+
+  function updateMemberAvatar(roleId, value) {
+    if (!Object.prototype.hasOwnProperty.call(ROLE_FALLBACK, roleId)) return
+    const cur = normalizeGuiSettings(settingsState.data)
+    const fallback = DEFAULT_ROLE_AVATARS_GUI[roleId]
+    const candidate = value && typeof value === "object" ? value : {}
+    const trimmed = typeof candidate.avatarId === "string" ? candidate.avatarId.trim() : ""
+    const avatarId =
+      trimmed && trimmed.length <= 64 && !/[\u0000-\u001f\u007f]/.test(trimmed) ? trimmed : fallback.avatarId
+    const material = AVATAR_MATERIALS_GUI.includes(candidate.material) ? candidate.material : fallback.material
+    const color = typeof candidate.color === "string" && /^#[0-9a-fA-F]{6}$/.test(candidate.color)
+      ? candidate.color
+      : fallback.color
+    saveSettings({ ...cur, memberAvatars: { ...(cur.memberAvatars || {}), [roleId]: { avatarId, material, color } } })
+  }
+
+  function updateMemberAction(roleId, actionId) {
+    if (!Object.prototype.hasOwnProperty.call(ROLE_FALLBACK, roleId)) return
+    const cur = normalizeGuiSettings(settingsState.data)
+    const next = MEMBER_ACTION_CHOICES_GUI.includes(actionId) ? actionId : "auto"
+    saveSettings({ ...cur, memberActions: { ...(cur.memberActions || {}), [roleId]: next } })
+  }
+
   function setRoleModel(roleId, value) {
     const cur = normalizeGuiSettings(settingsState.data)
     const next = { ...cur, roleModels: { ...(cur.roleModels || {}) } }
@@ -2110,6 +2551,16 @@ export default plugin.defineWindow((ctx) => {
   function avatar(roleId, entry, size) {
     const meta = roleMeta(roleId, entry)
     const box = size || 22
+    // 使用设置页配置的角色头像（OBA / Bloub）；引擎不可用时回退为角色色块+首字。
+    try {
+      if (avatarEngine && typeof avatarEngine.avatarThumbnail === "function") {
+        const s = normalizeGuiSettings(settingsState.data)
+        const cfg = (s.memberAvatars && s.memberAvatars[roleId]) || DEFAULT_ROLE_AVATARS_GUI[roleId]
+        if (cfg) {
+          return avatarEngine.avatarThumbnail(cfg, { key: `member-avatar:${roleId}`, size: box })
+        }
+      }
+    } catch (_) {}
     return ui.box(
       {
         w: box,
@@ -2823,6 +3274,21 @@ export default plugin.defineWindow((ctx) => {
     changed.Fire()
   }
 
+  // 动态按任务分组：折叠状态按 ${sectionSessionID}:${groupKey} 记忆，默认展开。
+  function activityGroupStateKey(sessionID, groupKey) {
+    return `${sessionID || "draft"}:${groupKey}`
+  }
+
+  function isActivityGroupCollapsed(sessionID, groupKey) {
+    return activityGroupCollapsed.get(activityGroupStateKey(sessionID, groupKey)) === true
+  }
+
+  function toggleActivityGroup(sessionID, groupKey) {
+    const stateKey = activityGroupStateKey(sessionID, groupKey)
+    activityGroupCollapsed.set(stateKey, !(activityGroupCollapsed.get(stateKey) === true))
+    changed.Fire()
+  }
+
   function renderCollapsibleSection(view, sessionID, id, title, hint, body) {
     const expanded = isSectionExpanded(sessionID, id)
     return ui.col({ key: `section:${id}`, gap: 6, w: "full", pt: 4 }, [
@@ -3416,115 +3882,220 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function renderActivitySection(view, sectionSessionID, team, limit) {
-    const items = [...(team.activity || [])].slice(-limit).reverse()
-    const body = ui.col(
-      { key: "activity-body", gap: 0, w: "full" },
-      items.length
-        ? items.map((item, index) => {
-            const key = item.id || `${item.at}:${item.type}`
-            const color = TONE_COLOR[item.tone] || "border-strong"
-            const connected = index < items.length - 1
-            const ev = decomposeActivity(item, team)
-            const taskBadge = ev.taskID
-              ? [ui.badge({ key: `activity-task:${key}`, text: `#${ev.taskID}`, variant: "subtle" })]
-              : []
-            const time = fmtTime(item.at)
-            const rows = ev.compact
-              ? [
-                  ui.row({ key: `activity-compact:${key}`, gap: 6, align: "center", w: "full" }, [
-                    ui.text(ev.title, { size: 12, weight: "regular", color: "text-base", shrink: false }),
-                    ...(ev.tail
-                      ? [
-                          ui.text(ev.tail, {
-                            size: 11,
-                            color: "text-weak",
-                            truncate: true,
-                            grow: 1,
-                            shrink: true,
-                            minW: 0,
-                          }),
-                        ]
-                      : [ui.box({ grow: 1 })]),
-                    ...taskBadge,
-                    ui.text(time, { size: 11, color: "text-faint", tabular: true, shrink: false }),
-                  ]),
-                ]
-              : [
-                  ui.row({ key: `activity-head:${key}`, gap: 5, align: "center", w: "full" }, [
-                    ui.text(ev.title, {
-                      size: 12,
-                      weight: "regular",
-                      color: "text-base",
-                      truncate: true,
-                      shrink: true,
-                      minW: 0,
-                    }),
-                    ...(ev.detail
-                      ? [
-                          ui.text("·", { size: 11, color: "text-faint", shrink: false }),
-                          ui.text(ev.detail, { size: 12, weight: "regular", color: "text-weak", shrink: false }),
-                        ]
-                      : []),
-                    ui.box({ grow: 1 }),
-                    ui.text(time, { size: 11, color: "text-faint", tabular: true, shrink: false }),
-                  ]),
-                  ...(taskBadge.length || ev.meta.length
+    const items = [...(team.activity || [])].slice(-limit)
+    const timelineRunning = activityTimelineRunning(team)
+    const tasks = Array.isArray(team.tasks) ? team.tasks : []
+    // 最近 24 条内按 at 倒序（同一 at 保留原数组后出现者在前，沿用最新在上）。
+    const orderedItems = items
+      .map((item, index) => ({ item, index }))
+      .sort((a, b) => (Number(b.item?.at) || 0) - (Number(a.item?.at) || 0) || b.index - a.index)
+      .map((entry) => entry.item)
+    // 按 taskID 分组：同一 taskID 一组；无 taskID 的团队级动态进入「团队」组。
+    const groupMap = new Map()
+    for (const item of orderedItems) {
+      const key = item.id || `${item.at}:${item.type}`
+      const ev = decomposeActivity(item, team)
+      const taskID = String(ev.taskID || item?.taskID || "")
+      const groupKey = taskID ? `task:${taskID}` : "team"
+      let group = groupMap.get(groupKey)
+      if (!group) {
+        group = { key: groupKey, taskID, entries: [] }
+        groupMap.set(groupKey, group)
+      }
+      group.entries.push({ item, ev, key })
+    }
+    const groups = [...groupMap.values()]
+    for (const group of groups) group.running = activityGroupRunning(team, group, timelineRunning)
+    const topVisibleRunningGroupKey = (groups.find((group) => !isActivityGroupCollapsed(sectionSessionID, group.key) && group.running) || {}).key || ""
+    const bodyChildren = []
+    groups.forEach((group, groupIndex) => {
+      if (groupIndex > 0) {
+        bodyChildren.push(
+          ui.box({
+            key: `activity-group-divider:${group.key}`,
+            w: "full",
+            h: 1,
+            fill: "border-weak",
+            mx: 5,
+            my: 8,
+          }),
+        )
+      }
+      const collapsed = isActivityGroupCollapsed(sectionSessionID, group.key)
+      const task = group.taskID ? tasks.find((entry) => entry && entry.id === group.taskID) : null
+      const latest = group.entries[0]
+      const fallbackTitle = group.taskID ? String(latest?.ev?.title || latest?.item?.text || "").trim() : ""
+      const groupTitle = group.taskID ? String(task?.title || "").trim() || fallbackTitle : ""
+      const badgeText = group.taskID ? `#${group.taskID}` : "团队"
+      const groupLabel = `${badgeText}${groupTitle ? ` ${groupTitle}` : ""}，${collapsed ? "已折叠，点击展开" : "已展开，点击收起"}`
+      const header = ui.row(
+        {
+          key: `activity-group-head:${group.key}`,
+          role: "button",
+          label: groupLabel,
+          help: collapsed ? "展开该组动态" : "收起该组动态",
+          cursor: "pointer",
+          px: 5,
+          py: 4,
+          radius: 6,
+          hover: "surface-hover",
+          gap: 6,
+          align: "center",
+          w: "full",
+          onPress: view.Handler(() => toggleActivityGroup(sectionSessionID, group.key)),
+        },
+        [
+          ui.icon(collapsed ? "chevron-right" : "chevron-down", { size: 12, color: "text-faint", shrink: false }),
+          ui.badge({ key: `activity-group-badge:${group.key}`, text: badgeText, variant: "subtle" }),
+          ...(groupTitle
+            ? [
+                ui.text(groupTitle, {
+                  key: `activity-group-title:${group.key}`,
+                  size: 12,
+                  weight: "medium",
+                  color: "text-base",
+                  truncate: true,
+                  shrink: true,
+                  minW: 0,
+                  grow: 1,
+                  help: groupTitle,
+                }),
+              ]
+            : [ui.box({ grow: 1 })]),
+          ui.text(`${group.entries.length} 条`, {
+            key: `activity-group-count:${group.key}`,
+            size: 11,
+            color: "text-faint",
+            shrink: false,
+          }),
+          ui.text(fmtTime(latest?.item?.at), {
+            key: `activity-group-time:${group.key}`,
+            size: 11,
+            color: "text-faint",
+            tabular: true,
+            shrink: false,
+          }),
+        ],
+      )
+      const groupChildren = [header]
+      if (!collapsed) {
+        const rowNodes = []
+        const rowHeights = []
+        group.entries.forEach((entry, index) => {
+          const { item, ev, key } = entry
+          const color = TONE_COLOR[item.tone] || "border-strong"
+          const connected = index < group.entries.length - 1
+          const expanded = ev.body ? activityBodyExpanded.get(activityBodyStateKey(sectionSessionID, key)) === true : false
+          rowHeights.push(activityFlowDistance(ev, expanded))
+          const time = fmtTime(item.at)
+          const rows = ev.compact
+            ? [
+                ui.row({ key: `activity-compact:${key}`, gap: 6, align: "center", w: "full" }, [
+                  ui.text(ev.title, { size: 12, weight: "regular", color: "text-base", shrink: false }),
+                  ...(ev.tail
                     ? [
-                        ui.row({ key: `activity-meta:${key}`, gap: 6, align: "center", w: "full" }, [
-                          ...taskBadge,
-                          ...ev.meta.map((entry, i) =>
-                            ui.text(entry.text, {
-                              key: `activity-meta-text:${key}:${i}`,
-                              size: 11,
-                              color: entry.color || "text-weak",
-                              shrink: false,
-                            }),
-                          ),
-                        ]),
+                        ui.text(ev.tail, {
+                          size: 11,
+                          color: "text-weak",
+                          truncate: true,
+                          grow: 1,
+                          shrink: true,
+                          minW: 0,
+                        }),
+                      ]
+                    : [ui.box({ grow: 1 })]),
+                  ui.text(time, { size: 11, color: "text-faint", tabular: true, shrink: false }),
+                ]),
+              ]
+            : [
+                ui.row({ key: `activity-head:${key}`, gap: 5, align: "center", w: "full" }, [
+                  ui.text(ev.title, {
+                    size: 12,
+                    weight: "regular",
+                    color: "text-base",
+                    truncate: true,
+                    shrink: true,
+                    minW: 0,
+                  }),
+                  ...(ev.detail
+                    ? [
+                        ui.text("·", { size: 11, color: "text-faint", shrink: false }),
+                        ui.text(ev.detail, { size: 12, weight: "regular", color: "text-weak", shrink: false }),
                       ]
                     : []),
-                  ...(ev.body
-                    ? (() => {
-                        const expanded = activityBodyExpanded.get(activityBodyStateKey(sectionSessionID, key)) === true
-                        return [
-                          ui.text(ev.body, {
-                            key: `activity-body-text:${key}`,
-                            size: 12,
-                            weight: "regular",
-                            color: "text-weak",
-                            wrap: true,
-                            ...(expanded ? {} : { maxLines: 2 }),
-                            grow: 1,
-                            shrink: true,
-                            minW: 0,
+                  ui.box({ grow: 1 }),
+                  ui.text(time, { size: 11, color: "text-faint", tabular: true, shrink: false }),
+                ]),
+                ...(ev.meta.length
+                  ? [
+                      ui.row({ key: `activity-meta:${key}`, gap: 6, align: "center", w: "full" }, [
+                        ...ev.meta.map((meta, i) =>
+                          ui.text(meta.text, {
+                            key: `activity-meta-text:${key}:${i}`,
+                            size: 11,
+                            color: meta.color || "text-weak",
+                            shrink: false,
                           }),
-                          taskTextAction(view, {
-                            key: `activity-toggle:${key}`,
-                            label: expanded ? `收起动态 ${key}` : `${ev.expandLabel} ${key}`,
-                            text: expanded ? "收起" : ev.expandLabel,
-                            onPress: () => toggleActivityBody(sectionSessionID, key),
-                          }),
-                        ]
-                      })()
-                    : []),
-                ]
-            return ui.row({ key, gap: 6, align: "stretch", w: "full" }, [
+                        ),
+                      ]),
+                    ]
+                  : []),
+                ...(ev.body
+                  ? [
+                      ui.text(ev.body, {
+                        key: `activity-body-text:${key}`,
+                        size: 12,
+                        weight: "regular",
+                        color: "text-weak",
+                        wrap: true,
+                        ...(expanded ? {} : { maxLines: 2 }),
+                        grow: 1,
+                        shrink: true,
+                        minW: 0,
+                      }),
+                      taskTextAction(view, {
+                        key: `activity-toggle:${key}`,
+                        label: expanded ? `收起动态 ${key}` : `${ev.expandLabel} ${key}`,
+                        text: expanded ? "收起" : ev.expandLabel,
+                        onPress: () => toggleActivityBody(sectionSessionID, key),
+                      }),
+                    ]
+                  : []),
+              ]
+          rowNodes.push(
+            ui.row({ key, px: 5, gap: 6, align: "stretch", w: "full" }, [
               timelineGutter(
                 color,
                 connected ? `activity-connector:${key}` : "",
                 connected ? `activity-connector-tail:${key}` : "",
+                {
+                  blink: group.running && group.key === topVisibleRunningGroupKey && index === 0,
+                },
               ),
-              ui.col({ key: `activity-content:${key}`, gap: 3, grow: 1, shrink: true, minW: 0, pb: 4 }, rows),
-            ])
-          })
-        : [renderSectionEmpty("暂无动态。")],
+              ui.col({ key: `activity-content:${key}`, pt: ACTIVITY_ROW_PAD_Y, pb: ACTIVITY_ROW_PAD_Y, gap: 4, grow: 1, shrink: true, minW: 0 }, rows),
+            ]),
+          )
+        })
+        const flowOverlay = group.running && rowNodes.length >= 2 ? activityGroupFlowOverlay(group.key, rowHeights) : null
+        groupChildren.push(
+          ui.col({ key: `activity-group-body:${group.key}`, w: "full", pt: ACTIVITY_BODY_PAD_TOP }, [
+            ...(flowOverlay ? [flowOverlay] : []),
+            ...rowNodes,
+          ]),
+        )
+      }
+      bodyChildren.push(ui.col({ key: `activity-group:${group.key}`, gap: 0, w: "full" }, groupChildren))
+    })
+    const body = ui.col(
+      { key: "activity-body", gap: 0, w: "full" },
+      groups.length ? bodyChildren : [renderSectionEmpty("暂无动态。")],
     )
     return renderCollapsibleSection(
       view,
       sectionSessionID,
       "activity",
       "最近动态",
-      items.length ? `来自任务板与成员会话 · 共 ${items.length} 条` : "来自任务板与成员会话",
+      groups.length ? `来自任务板与成员会话 · 共 ${items.length} 条` : "来自任务板与成员会话",
       body,
     )
   }
@@ -3623,6 +4194,21 @@ export default plugin.defineWindow((ctx) => {
     ])
   }
 
+  function renderMemberAvatarsSection(view, entry, team, actSession, env) {
+    if (!sidebarUI || typeof sidebarUI.renderMemberFlowCard !== "function") return null
+    const s = normalizeGuiSettings(settingsState.data)
+    return sidebarUI.renderMemberFlowCard(view, {
+      team: teamSummaryForWall(team),
+      sidebar: s.sidebar,
+      memberAvatars: s.memberAvatars,
+      memberActions: s.memberActions,
+      routedSessionID: null,
+      activeRootKey: actSession,
+      width: env?.width,
+      narrow: env?.narrow,
+    })
+  }
+
   function renderPanel(view, entry, team, sessionID, env) {
     const actSession = team.rootSessionID || sessionID
     const canCancel = team.status !== "completed" && team.status !== "cancelled"
@@ -3630,6 +4216,7 @@ export default plugin.defineWindow((ctx) => {
     const pauseCard = renderPauseBanner(view, team, sessionID)
     return ui.col({ w: "full", h: "full", pad: env?.narrow ? 8 : 12, gap: env?.narrow ? 8 : 10, scrollY: true }, [
       renderSummaryHeader(view, entry, team, sessionID, env),
+      renderMemberAvatarsSection(view, entry, team, actSession, env),
       ...(pauseCard ? [pauseCard] : []),
       renderPlanCard(view, entry, team, sessionID, false),
       renderFinalCard(view, entry, team, sessionID, false),
@@ -3637,7 +4224,7 @@ export default plugin.defineWindow((ctx) => {
       renderMembersSection(view, entry, team, actSession),
       renderTasksSection(view, entry, team, env, actSession),
       messagesSection,
-      renderActivitySection(view, actSession, team, 12),
+      renderActivitySection(view, actSession, team, 24),
       renderMetrics(team),
       ui.row({ gap: 8, align: "center", wrap: true, w: "full", pt: 6, pb: 4 }, [
         ui.button({
@@ -4308,13 +4895,31 @@ export default plugin.defineWindow((ctx) => {
     return TEAM_STATUS[status]?.label || String(status || "")
   }
 
-  function renderSettings(view) {
+  const SETTINGS_TABS = [
+    { id: "general", label: "通用" },
+    { id: "models", label: "角色模型" },
+    { id: "sidebar", label: "侧栏" },
+  ]
+  let settingsTab = "general"
+
+  function settingsTabForTarget(target) {
+    const id = String(target || "")
+    if (id.startsWith("team.sidebar.") || id.startsWith("team.memberAvatar.") || id.startsWith("team.memberAction.")) return "sidebar"
+    if (id.startsWith("team.roleModel.")) return "models"
+    if (id.startsWith("team.")) return "general"
+    return ""
+  }
+
+  function renderSettings(view, props) {
+    const target = String(props?.target || "")
+    const targetTab = settingsTabForTarget(target)
+    if (targetTab) settingsTab = targetTab
     if (!settingsState.loaded && !settingsState.loading) loadSettings()
     const models = modelList()
     const modelsVersion = String(models.length)
     const s = normalizeGuiSettings(settingsState.data)
     const roleModels = s.roleModels || {}
-    const version = `settings:${changed.Version()}:${JSON.stringify(s)}:${settingsState.loading}:${settingsState.saving}:${settingsState.error}:${modelsVersion}`
+    const version = `settings:${settingsTab}:${target}:${changed.Version()}:${JSON.stringify(s)}:${settingsState.loading}:${settingsState.saving}:${settingsState.error}:${modelsVersion}`
     return view.Memo("team-settings", version, () => {
       const templateOptions = [
         { value: "standard", label: "标准小队 · 6 个席位" },
@@ -4377,39 +4982,28 @@ export default plugin.defineWindow((ctx) => {
         )
       })
 
-      return ui.col({ w: "full", h: "full", pad: 16, gap: 14, scrollY: true }, [
-        ui.row({ gap: 8, align: "center", w: "full" }, [
-          ui.icon(TEAM_ICON, { size: 20, color: "text-base" }),
-          ui.text("智能体团队", { size: 16, weight: "semibold", grow: 1 }),
-          settingsState.loading
-            ? ui.text("正在读取…", { size: 12, color: "text-weak" })
-            : settingsState.saving
-              ? ui.text("保存中…", { size: 12, color: "status-warning" })
-              : settingsState.loaded
-                ? ui.text("已同步", { size: 12, color: "text-faint" })
-                : null,
-          ui.iconButton({
-            icon: "refresh",
+      const tabBar = ui.row({ key: "team-settings-tabs", gap: 4, w: "full", align: "center" },
+        SETTINGS_TABS.map((tab) =>
+          ui.button({
+            key: `settings-tab:${tab.id}`,
+            text: tab.label,
+            variant: settingsTab === tab.id ? "primary" : "ghost",
             size: "small",
-            variant: "ghost",
-            help: "重新读取团队设置",
-            onPress: view.Handler(() => loadSettings(true)),
+            onPress: view.Handler(() => {
+              if (settingsTab === tab.id) return
+              settingsTab = tab.id
+              changed.Fire()
+            }),
           }),
-        ]),
+        ),
+      )
+
+      const generalNodes = [
         ui.text("以下为新建团队的默认值；已创建团队保留自身设置。", {
           size: 12,
           color: "text-weak",
           wrap: true,
         }),
-        ...(settingsState.error
-          ? [
-              ui.text(`读取/保存失败：${settingsState.error}`, {
-                size: 12,
-                color: "status-danger",
-                wrap: true,
-              }),
-            ]
-          : []),
         ui.settingsList({ title: "默认配置" }, [
           ui.settingsRow(
             { id: "team.template", title: "默认团队模板", description: "team_create 未指定模板时使用" },
@@ -4525,18 +5119,71 @@ export default plugin.defineWindow((ctx) => {
             color: "text-faint",
             wrap: true,
           }),
+          ui.text(
+            "说明：并行写入回写不提交、不改 index；writeScopes 仅是审查契约与权限的尽力约束，shell 等工具可能绕过，仍需独立审查兜底。",
+            {
+              size: 12,
+              color: "text-faint",
+              wrap: true,
+            },
+          ),
         ]),
+      ]
+
+      const modelNodes = [
         ui.settingsList({ title: "角色模型" }, [
           ...roleRows,
         ]),
-        ui.text(
-          "说明：并行写入回写不提交、不改 index；writeScopes 仅是审查契约与权限的尽力约束，shell 等工具可能绕过，仍需独立审查兜底。",
-          {
+      ]
+
+      const sidebarNodes = sidebarSettingsUI && typeof sidebarSettingsUI.renderSidebarSettings === "function"
+        ? sidebarSettingsUI.renderSidebarSettings(view, {
+          sidebar: s.sidebar,
+          memberAvatars: s.memberAvatars,
+          memberActions: s.memberActions,
+          onChangeSidebar: updateSidebarSetting,
+          onChangeMemberAvatar: updateMemberAvatar,
+          onChangeMemberAction: updateMemberAction,
+          onRepaint: () => changed.Fire(),
+        })
+        : [
+          ui.text("侧栏模块未加载，保留既有设置。", {
             size: 12,
-            color: "text-faint",
+            color: "text-weak",
             wrap: true,
-          },
-        ),
+          }),
+        ]
+
+      return ui.col({ w: "full", pad: 16, gap: 14 }, [
+        ui.row({ gap: 8, align: "center", w: "full" }, [
+          ui.icon(TEAM_ICON, { size: 20, color: "text-base" }),
+          ui.text("智能体团队", { size: 16, weight: "semibold", grow: 1 }),
+          settingsState.loading
+            ? ui.text("正在读取…", { size: 12, color: "text-weak" })
+            : settingsState.saving
+              ? ui.text("保存中…", { size: 12, color: "status-warning" })
+              : settingsState.loaded
+                ? ui.text("已同步", { size: 12, color: "text-faint" })
+                : null,
+          ui.iconButton({
+            icon: "refresh",
+            size: "small",
+            variant: "ghost",
+            help: "重新读取团队设置",
+            onPress: view.Handler(() => loadSettings(true)),
+          }),
+        ]),
+        tabBar,
+        ...(settingsState.error
+          ? [
+              ui.text(`读取/保存失败：${settingsState.error}`, {
+                size: 12,
+                color: "status-danger",
+                wrap: true,
+              }),
+            ]
+          : []),
+        ...(settingsTab === "models" ? modelNodes : settingsTab === "sidebar" ? sidebarNodes : generalNodes),
       ])
     })
   }
@@ -4559,6 +5206,12 @@ export default plugin.defineWindow((ctx) => {
         ? raw.data
         : raw || {}
     const root = payload.rootSessionID
+    if (payload.detail && root) {
+      const detailType = String(payload.detail.type || "")
+      if (detailType === "task.dispatched" || detailType === "review.dispatched" || detailType === "team.message") {
+        refreshTeamsDirectory(true)
+      }
+    }
     if (payload.reason === "team.mode" && root) {
       markWanted(root)
       if (typeof payload.enabled === "boolean") {
@@ -4577,14 +5230,19 @@ export default plugin.defineWindow((ctx) => {
       scheduleFetch(root, true)
     } else if (payload.reason === "team.deleted" && root) {
       forgetDeletedTeam(root)
+      refreshTeamsDirectory(true)
     } else if (root) {
       if (teamCache.get(root) || wanted.has(root)) {
         // The event only hints that something changed; the snapshot is the source of truth.
         scheduleFetch(root, true)
       }
+      refreshTeamsDirectory(false)
+    } else {
+      refreshTeamsDirectory(false)
     }
     if (payload.reason === "settings") {
       loadSettings(true)
+      refreshTeamsDirectory(true)
     }
     changed.Fire()
   })
@@ -4600,6 +5258,7 @@ export default plugin.defineWindow((ctx) => {
         changed.Fire()
       }
       const now = Date.now()
+      refreshTeamsDirectory(false)
       const routed = Sessions.Routed()
       if (routed?.id) markWanted(routed.id)
       const boardState = Layout.PanelState?.("team-board", routed?.id || activeRootKey)
@@ -4627,6 +5286,8 @@ export default plugin.defineWindow((ctx) => {
   })
 
   // ---------- contributions ----------
+
+  // 左侧栏不再挂载智能体团队分区：团队状态、成员与审批全部在右侧「团队」面板呈现。
 
   teamModeSlot = ctx.AddSlot({
     id: "team-mode-toggle",
@@ -4776,7 +5437,7 @@ export default plugin.defineWindow((ctx) => {
     },
   })
 
-  ctx.AddPanel({
+  teamPanelContribution = ctx.AddPanel({
     id: "team",
     title: "团队",
     description: "查看团队计划、成员、共享任务板与最近动态",
@@ -4798,9 +5459,9 @@ export default plugin.defineWindow((ctx) => {
       const team = entry?.data?.team
       const actSession = team?.rootSessionID || sessionID
       const busy = pending.get(rootFor(actSession)) || ""
-      const clock = Math.floor(Date.now() / CLOCK_BUCKET)
       const sections = ["members", "tasks", "messages", "activity"].map((id) => `${id}:${isSectionExpanded(actSession, id) ? 1 : 0}`).join(",")
-      const version = `panel:${actSession}:${team?.revision ?? -1}:${changed.Version()}:${sections}:${clock}:${width}:${narrow}:${busy}`
+      const s = normalizeGuiSettings(settingsState.data)
+      const version = `panel:${actSession}:${team?.revision ?? -1}:${changed.Version()}:${sections}:${width}:${narrow}:${busy}:${JSON.stringify(s.sidebar)}:${JSON.stringify(s.memberAvatars)}:${JSON.stringify(s.memberActions)}`
       return view.Memo("team-panel", version, () => {
         if (!entry) return renderPanelLoading(view)
         if (!team) return renderNoTeam(view, sessionID)
@@ -4832,10 +5493,10 @@ export default plugin.defineWindow((ctx) => {
     },
   })
 
-  ctx.AddSettingsPage({
+  settingsContribution = ctx.AddSettingsPage({
     id: "settings",
     title: "智能体团队",
-    description: "团队默认模板、并发与重试上限、自动派发与角色模型",
+    description: "团队默认模板、并发与重试上限、自动派发、角色模型、侧栏布局与成员头像",
     icon: TEAM_ICON,
     entries: [
       { id: "team.template", title: "默认团队模板", description: "team_create 未指定模板时使用", keywords: "template 模板 standard lean high-risk" },
@@ -4848,14 +5509,24 @@ export default plugin.defineWindow((ctx) => {
         description: "每个写任务在独立 git worktree 执行，完成后合并并回写主工作区",
         keywords: "parallel 并行 写入 worktree",
       },
+      { id: "team.sandboxMode", title: "沙箱模式", description: "off / auto / read-only / workspace-write，仅新团队生效", keywords: "sandbox 沙箱 模式" },
+      { id: "team.sandboxNetwork", title: "沙箱网络", description: "deny 默认拒网；allow 允许网络", keywords: "sandbox 沙箱 网络 network" },
+      { id: "team.sandboxGitWrites", title: "沙箱 Git 写", description: "off 禁止 Git 写；narrow 有限 Git 写", keywords: "sandbox 沙箱 git 写" },
       ...Object.keys(ROLE_FALLBACK).map((roleId) => ({
         id: `team.roleModel.${roleId}`,
         title: `${roleMeta(roleId, null).label} · 模型`,
         description: "为该团队角色指定模型",
         keywords: "model 模型 role 角色",
       })),
+      ...(Array.isArray(sidebarUI?.SIDEBAR_SETTINGS_ENTRIES) ? sidebarUI.SIDEBAR_SETTINGS_ENTRIES : []),
+      ...Object.keys(ROLE_FALLBACK).map((roleId) => ({
+        id: `team.memberAvatar.${roleId}`,
+        title: `${roleMeta(roleId, null).label} · 头像`,
+        description: "选择该角色在团队侧栏中的头像",
+        keywords: "avatar 头像 sidebar 侧栏 member 成员 OBA Bloub",
+      })),
     ],
-    render: (view) => renderSettings(view),
+    render: (view, props) => renderSettings(view, props),
   })
 
   ctx.AddMentionProvider({
@@ -4940,7 +5611,7 @@ export default plugin.defineWindow((ctx) => {
   ctx.AddCommand({
     id: "settings",
     title: "智能体团队：团队设置",
-    description: "打开智能体团队设置页（模板、并发、重试与角色模型）",
+    description: "打开智能体团队设置页（通用、角色模型与侧栏/成员头像）",
     keywords: "team 团队 设置 settings 模型",
     group: "团队",
     order: 22,
@@ -4949,4 +5620,9 @@ export default plugin.defineWindow((ctx) => {
       Layout.OpenSettings("settings")
     },
   })
+
+  // 组件卸载/宿主关闭时清理动效定时器与队列，不留残帧或线条。
+  try {
+
+  } catch (_) {}
 })

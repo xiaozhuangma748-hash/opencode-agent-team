@@ -496,11 +496,11 @@ describe("QA team-mode: draft pending claim and multi-window boundaries", () => 
 })
 
 describe("QA team-mode: tool filtering, guidance branches, hard guards and RPC", () => {
-  test("all 10 team tools removed on disabled hooks and preserved on enabled; non-team tools untouched", async () => {
+  test("all 12 team tools removed on disabled hooks and preserved on enabled; non-team tools untouched", async () => {
     const { env, engine } = await setupPlugin()
     const rpc = env.rpcHandlers
     const toolsWithOther = { ...event().tools, read: { description: "read" }, bash: { description: "bash" } }
-    expect(TEAM_TOOL_NAMES.length).toBe(10)
+    expect(TEAM_TOOL_NAMES.length).toBe(12)
     await rpc.setTeamMode({ sessionID: ROOT, enabled: false })
     for (const kind of ["context", "compaction", "generate"]) {
       const ev = event(ROOT, { tools: { ...toolsWithOther } })
@@ -557,7 +557,7 @@ describe("QA team-mode: tool filtering, guidance branches, hard guards and RPC",
     expect(Object.keys(off.tools)).toEqual([])
   })
 
-  test("execute.before rejects all 10 team_* names when disabled, supports info.name fallback and allows non-team", async () => {
+  test("execute.before rejects all 12 team_* names when disabled, supports info.name fallback and allows non-team", async () => {
     const { env } = await setupPlugin()
     const guard = env.toolHooks[0]
     expect(env.hooks.size).toBe(3)

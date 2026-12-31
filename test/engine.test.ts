@@ -1117,6 +1117,36 @@ describe("auto dispatch off, settings, persistence and recovery", () => {
     expect(restored.settings.sandboxGitWrites).toBe("narrow")
   })
 
+  test("memberActions sanitize whitelists 7 roles, falls back invalid to auto and fills missing", async () => {
+    const { engine } = await setup()
+    const res = await engine.setSettings({
+      memberActions: {
+        review: "review-paper",
+        builder: "terminal",
+        backend: "off",
+        frontend: "not-an-action",
+        hacker: "typing",
+      },
+    })
+    expect(res.ok).toBe(true)
+    expect(Object.keys(res.settings.memberActions).sort()).toEqual([
+      "architect", "backend", "builder", "docs", "frontend", "review", "test",
+    ])
+    expect(res.settings.memberActions).toEqual({
+      architect: "auto",
+      backend: "off",
+      frontend: "auto",
+      test: "auto",
+      review: "review-paper",
+      docs: "auto",
+      builder: "terminal",
+    })
+    expect((res.settings.memberActions as any).hacker).toBeUndefined()
+
+    const reset = await engine.setSettings({ memberActions: { review: 123, builder: [] } })
+    expect(reset.settings.memberActions).toEqual(DEFAULT_SETTINGS.memberActions)
+  })
+
   test("role models are applied to member sessions", async () => {
     const { env, engine } = await setup()
     await engine.setSettings({ roleModels: { backend: { providerID: "acme", id: "model-x" }, review: { providerID: "acme", id: "model-r" } } })
@@ -1359,13 +1389,15 @@ describe("terminal guards and lead outbox", () => {
 })
 
 describe("tools", () => {
-  test("registers 10 team tools and exposes consistent content results", async () => {
+  test("registers 12 team tools and exposes consistent content results", async () => {
     const { engine, env } = await setup()
     const tools = buildTools(engine)
     expect(tools.map((tool: any) => tool.name)).toEqual([
       "team_create",
       "team_propose_plan",
       "team_add_task",
+      "team_cancel_task",
+      "team_retry_task",
       "team_finalize",
       "team_status",
       "team_message",

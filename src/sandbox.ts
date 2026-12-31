@@ -44,6 +44,8 @@ export const SANDBOX_TEAM_TOOL_NAMES = [
   "team_create",
   "team_propose_plan",
   "team_add_task",
+  "team_cancel_task",
+  "team_retry_task",
   "team_finalize",
   "team_status",
   "team_message",

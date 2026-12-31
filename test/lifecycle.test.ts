@@ -697,6 +697,179 @@ describe("lifecycle: cancelTask", () => {
   }, 40000)
 })
 
+describe("lifecycle: supersedes and task management tools", () => {
+  test("supersedes atomically cancels blocked/rework/pending tasks, retires seats, records audit and commits once", async () => {
+    const { env, engine } = await setup("serial")
+    const readTask = (id: string) =>
+      task(id, { role: "architect", mode: "read", writeScopes: [], requiredEvidence: ["note"] })
+    await createPlan(engine, [readTask("a"), readTask("b"), task("c")], { concurrency: 2 })
+    let snap = await engine.snapshot(ROOT)
+    const ownerA = taskOf(snap, "a").ownerSessionID
+    const ownerB = taskOf(snap, "b").ownerSessionID
+    expect(taskOf(snap, "a").status).toBe("in_progress")
+    expect(taskOf(snap, "b").status).toBe("in_progress")
+    expect(taskOf(snap, "c").status).toBe("pending")
+    await engine.setSettings({ autoDispatch: false })
+    await engine.reportBlocker(ownerA, { taskID: "a", reason: "stuck A" })
+    await engine.reportBlocker(ownerB, { taskID: "b", reason: "stuck B" })
+    const retried = await engine.retryTask(ROOT, "b")
+    expect(retried.ok).toBe(true)
+    snap = await engine.snapshot(ROOT)
+    expect(taskOf(snap, "a").status).toBe("blocked")
+    expect(taskOf(snap, "b").status).toBe("rework")
+    expect(taskOf(snap, "c").status).toBe("pending")
+    const revisionBefore = snap.team.revision
+    const emitted: any[] = []
+    const prevEmit = engine.emitChanged
+    engine.emitChanged = async (payload: any) => {
+      emitted.push(payload)
+      await prevEmit(payload)
+    }
+    const added = await engine.addTask(ROOT, { task: task("n"), supersedes: ["a", "b", "c"] })
+    engine.emitChanged = prevEmit
+    expect(added.ok).toBe(true)
+    expect(added.supersededTaskIDs).toEqual(["a", "b", "c"])
+    expect(added.message).toContain("替代取消任务 a、b、c")
+    expect(emitted.length).toBe(1)
+    expect(emitted[0].reason).toBe("task.added")
+    snap = await engine.snapshot(ROOT)
+    expect(snap.team.revision).toBe(revisionBefore + 1)
+    expect(snap.team.status).toBe("active")
+    expect(taskOf(snap, "n").status).toBe("pending")
+    for (const id of ["a", "b", "c"]) {
+      const t = taskOf(snap, id)
+      expect(t.status).toBe("cancelled")
+      expect(t.cancelReason).toBe("被新任务 n 替代")
+      expect(t.cancelAt).toBeGreaterThan(0)
+      expect(t.supersededBy).toBe("n")
+      expect(t.blockedReason).toBeUndefined()
+      expect(t.blockedKind).toBeUndefined()
+      expect(t.blockedStage).toBeUndefined()
+    }
+    expect(env.interrupted).toContain(ownerA)
+    expect(env.interrupted).toContain(ownerB)
+    expect(memberOf(snap, ownerA).status).toBe("cancelled")
+    expect(memberOf(snap, ownerA).retiredReason).toBe("被新任务 n 替代")
+    expect(memberOf(snap, ownerB).status).toBe("cancelled")
+    expect(snap.team.activity.some((item: any) => item.type === "task.cancelled" && String(item.text).includes("n"))).toBe(true)
+    const addedActivity = snap.team.activity.find((item: any) => item.type === "task.added")
+    expect(addedActivity.text).toContain("替代并取消任务 a、b、c")
+    expect(snap.team.activity.some((item: any) => item.type === "team.integration_ready")).toBe(false)
+  })
+
+  test("supersedes rejects disallowed statuses, done downstream, unlisted downstream, self/blockedBy conflicts and missing ids without mutating state", async () => {
+    const { engine } = await setup("serial")
+    await engine.setSettings({ autoDispatch: false })
+    await createPlan(engine, [task("a"), task("b", { blockedBy: ["a"] }), task("c")])
+    const raw = engine.teams.get(ROOT)!
+    const byId = Object.fromEntries(raw.tasks.map((t: any) => [t.id, t]))
+    byId.a.status = "pending"
+    byId.b.status = "pending"
+    byId.c.status = "done"
+    await engine.saveTeam(raw)
+
+    const reject = async (input: any, pattern: RegExp) => {
+      await expect(engine.addTask(ROOT, input)).rejects.toThrow(pattern)
+    }
+    await reject({ task: task("x1"), supersedes: ["c"] }, /仅允许替代 blocked\/pending\/rework/)
+    await expect(engine.addTask(ROOT, { task: task("x1"), supersedes: ["ghost"] })).rejects.toThrow(/不存在的任务/)
+    await reject({ task: task("new"), supersedes: ["new"] }, /不能包含本次新增任务自身/)
+    await reject({ task: task("x2"), supersedes: ["a"] }, /未列入 supersedes 的下游任务（b）/)
+    await reject({ task: task("x3", { blockedBy: ["a"] }), supersedes: ["a", "b"] }, /blockedBy 不能引用被替代的任务/)
+    await reject({ task: task("x4"), supersedes: "a" as any }, /supersedes 必须是任务 ID 数组/)
+
+    // done downstream blocks upstream replacement; done itself cannot be superseded
+    byId.a.status = "rework"
+    byId.b.status = "done"
+    await engine.saveTeam(raw)
+    await expect(engine.addTask(ROOT, { task: task("x5"), supersedes: ["a"] })).rejects.toThrow(/已完成的下游任务（b）/)
+    await expect(engine.addTask(ROOT, { task: task("x6"), supersedes: ["b"] })).rejects.toThrow(/仅允许替代 blocked\/pending\/rework/)
+
+    byId.a.status = "in_progress"
+    byId.b.status = "pending"
+    byId.c.status = "cancelled"
+    await engine.saveTeam(raw)
+    await reject({ task: task("x7"), supersedes: ["a"] }, /状态为 in_progress，不能替代/)
+    await reject({ task: task("x8"), supersedes: ["c"] }, /状态为 cancelled，不能替代/)
+
+    const snap = await engine.snapshot(ROOT)
+    expect(snap.team.tasks.map((t: any) => t.id)).toEqual(["a", "b", "c"])
+    expect(taskOf(snap, "a").status).toBe("in_progress")
+    expect(taskOf(snap, "b").status).toBe("pending")
+    expect(taskOf(snap, "c").status).toBe("cancelled")
+  })
+
+  test("team_cancel_task / team_retry_task tools enforce root session and team_add_task passes supersedes", async () => {
+    const { engine } = await setup("serial")
+    await createPlan(engine, [task("a"), task("b", { blockedBy: ["a"] })], { concurrency: 2 })
+    let snap = await engine.snapshot(ROOT)
+    const ownerA = taskOf(snap, "a").ownerSessionID
+    const tools = buildTools(engine)
+    const byName = Object.fromEntries(tools.map((tool: any) => [tool.name, tool]))
+    const context = (sessionID: string) => ({ sessionID, agent: "build", messageID: "msg_1", id: "call_1" })
+
+    const retryMember = await byName.team_retry_task.execute({ taskID: "a" }, context(ownerA))
+    expect(retryMember.content).toContain("错误：只有团队根会话可以执行该操作")
+    const cancelMember = await byName.team_cancel_task.execute({ taskID: "b" }, context(ownerA))
+    expect(cancelMember.content).toContain("错误：只有团队根会话可以执行该操作")
+    const retryNotBlocked = await byName.team_retry_task.execute({ taskID: "a" }, context(ROOT))
+    expect(retryNotBlocked.content).toContain("错误：只有 blocked 任务可以重试")
+    await engine.reportBlocker(ownerA, { taskID: "a", reason: "need help" })
+    const retried = await byName.team_retry_task.execute({ taskID: "a" }, context(ROOT))
+    expect(retried.content).toContain("已重试任务 a")
+    expect(retried.content).toContain(`teamID=${ROOT}`)
+    snap = await engine.snapshot(ROOT)
+    expect(taskOf(snap, "a").retryCount).toBe(1)
+    expect(taskOf(snap, "a").status).not.toBe("blocked")
+
+    // add_task with supersedes via tool replaces pending downstream task b
+    const added = await byName.team_add_task.execute(
+      {
+        task: task("c"),
+        supersedes: ["b"],
+      },
+      context(ROOT),
+    )
+    expect(added.content).toContain("superseded=b")
+    expect(added.content).toContain("b:cancelled")
+    snap = await engine.snapshot(ROOT)
+    expect(taskOf(snap, "b").status).toBe("cancelled")
+    expect(taskOf(snap, "b").supersededBy).toBe("c")
+
+    // add another pending dependent to test cancel cascade hint
+    await engine.addTask(ROOT, { task: task("d", { blockedBy: ["a"] }) })
+    const cancelNeedsCascade = await byName.team_cancel_task.execute({ taskID: "a" }, context(ROOT))
+    expect(cancelNeedsCascade.content).toContain("下游依赖任务")
+    expect(cancelNeedsCascade.content).toContain("cascade=true")
+    expect(cancelNeedsCascade.content).toContain("d")
+    const cancelled = await byName.team_cancel_task.execute({ taskID: "a", reason: "descoped", cascade: true }, context(ROOT))
+    expect(cancelled.content).toContain("已取消任务 a、d")
+    expect(cancelled.content).toContain("a:cancelled")
+    expect(cancelled.content).toContain("d:cancelled")
+    snap = await engine.snapshot(ROOT)
+    expect(taskOf(snap, "a").cancelReason).toBe("descoped")
+    expect(taskOf(snap, "d").status).toBe("cancelled")
+  })
+
+  test("parallel supersede cancels blocked task, retires owner, keeps worktree until terminal cleanup and dispatches replacement", async () => {
+    const { engine } = await setup("parallel")
+    await createPlan(engine, [task("a"), task("b")], { concurrency: 2 })
+    let snap = await engine.snapshot(ROOT)
+    const ownerA = taskOf(snap, "a").ownerSessionID
+    const worktreeA = taskOf(snap, "a").worktreePath
+    expect(worktreeA).toBeTruthy()
+    await engine.reportBlocker(ownerA, { taskID: "a", reason: "stuck" })
+    const added = await engine.addTask(ROOT, { task: task("c"), supersedes: ["a"] })
+    expect(added.ok).toBe(true)
+    snap = await engine.snapshot(ROOT)
+    expect(taskOf(snap, "a").status).toBe("cancelled")
+    expect(taskOf(snap, "a").supersededBy).toBe("c")
+    expect(existsSync(worktreeA)).toBe(true)
+    expect(taskOf(snap, "c").ownerSessionID).toBeTruthy()
+    expect(memberOf(snap, ownerA).status).toBe("cancelled")
+  }, 40000)
+})
+
 describe("lifecycle: editTask", () => {
   test("edits pristine pending tasks in parallel relativeDir without double prefix and records history", async () => {
     const { engine } = await setup("parallel", { subdir: true })

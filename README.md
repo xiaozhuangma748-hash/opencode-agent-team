@@ -9,12 +9,12 @@
 核心能力：
 
 - **确定性编排**：负责人提交团队/计划，由引擎按任务状态、依赖、并发上限、写入范围冲突与人工门禁决定派发顺序；支持派发暂停/恢复。
-- **按根会话团队模式与自动建团**：根会话默认开启「团队」模式，显式开关持久化到 `team-mode:<rootSessionID>`；子会话继承根会话且不显示开关；草稿态关闭可记录在工作目录的待生效键，由首个符合条件的新根会话在模型请求前认领；关闭时从模型请求中移除全部 10 个 `team_*` 工具并在 `execute.before` 硬拦截，开启时由 `context` hook 注入系统指引，提示模型对执行型任务自动建团（简单问答可直接回答；依赖模型遵循，非强制）。详见 3.7。
-- **同一会话同一团队**：每个顶层根会话只绑定一个团队；`team_add_task` 可从 `awaiting_acceptance` 或 `completed` 归档上一份最终报告并重新激活同一团队继续追加任务；`cancelled` 仍为不可复活终态。并行团队重启要求工作区干净并按当前 HEAD 重建集成分支与工作树。详见 4.4。
+- **按根会话团队模式与自动建团**：根会话默认开启「团队」模式，显式开关持久化到 `team-mode:<rootSessionID>`；子会话继承根会话且不显示开关；草稿态关闭可记录在工作目录的待生效键，由首个符合条件的新根会话在模型请求前认领；关闭时从模型请求中移除全部 12 个 `team_*` 工具并在 `execute.before` 硬拦截，开启时由 `context` hook 注入系统指引，提示模型对执行型任务自动建团（简单问答可直接回答；依赖模型遵循，非强制）。详见 3.7。
+- **同一会话同一团队**：每个顶层根会话只绑定一个团队；`team_add_task` 可从 `awaiting_acceptance` 或 `completed` 归档上一份最终报告并重新激活同一团队继续追加任务；`cancelled` 仍为不可复活终态。并行团队重启要求工作区干净并按当前 HEAD 重建集成分支与工作树；`team_add_task` 的 `supersedes` 可在同一事务内原子替代 `blocked`/`pending`/`rework` 旧任务。详见 4.4、4.5。
 - **角色与模板**：角色是责任席位（架构、后端、前端、测试、审查、文档、全栈），按模板组合成团队；成员会话按需创建而不是一次性为所有角色建会话。
 - **独立审查**：每个任务由独立审查者会话（默认 `review` 角色）审查，实现者与审查者不能是同一角色；审查者只读，并行模式下工作树快照须保持干净。
 - **结构化证据**：实现者提交结果必须附带证据数组；引擎校验证据形状、必需类型和退出码，审查者 pass 时再次校验必需证据覆盖。
-- **任务生命周期（Phase 1）**：人类可从根会话暂停/恢复派发、编辑尚未派发的 pristine pending 任务、软取消任务（含下游级联）、改派实现者或独立审查者；旧成员会话被退休，任务改派自动进入新 assignment round。
+- **任务生命周期（Phase 1）**：人类可从根会话暂停/恢复派发、编辑尚未派发的 pristine pending 任务、软取消任务（含下游级联）、重试 blocked 任务、改派实现者或独立审查者，以及通过 `team_add_task` 的 `supersedes` 原子替代并取消旧任务；旧成员会话被退休，任务改派自动进入新 assignment round。
 - **任务看板与人工门禁**：团队面板、右侧边栏任务看板、输入框胶囊与设置页提供计划批准/退回、高风险任务确认、阻塞重试、暂停/恢复、任务编辑/取消/改派、最终验收、终态清理/删除与设置修改。
 - **团队协作消息**：`team_message` 支持负责人与成员、同任务实现者与审查者之间发送持久化消息；消息即时尝试投递，失败由 reconcile 重试，`team_status` 与 GUI 展示最近消息与投递状态。
 - **成员命令沙箱（macOS Seatbelt MVP）**：`sandboxMode` 非 `off` 时为团队成员提供 `team_exec`，命令在 `/usr/bin/sandbox-exec` 的内核沙箱内执行；按任务/阶段解析只读或工作区可写模式，默认拒网、写路径受限、可选 narrow Git 写；后端/hook 不可用时 fail-closed，绝不回退裸跑。
@@ -38,7 +38,7 @@ capabilities = ["server-write", "windows"]
 ```
 
 - **GUI 入口**：`plugin.toml` 的 `entry = "gui/init.ts"`；依赖宿主提供的 `@opencode/plugin` 与 `@opencode/ui` 运行时模块。
-- **服务端入口**：`server.ts` 重新导出 `src/index.ts` 的插件默认导出，负责注册 permission hook、工具 execute.before hook（会话团队模式硬拦截 + 沙箱工具 hook）、三个 session hook（`context`/`compaction`/`generate`）、子代理、模型工具和 25 个 RPC。插件不新增或修改 `settings` 字段；团队模式使用独立的 `ctx.storage` 键。
+- **服务端入口**：`server.ts` 重新导出 `src/index.ts` 的插件默认导出，负责注册 permission hook、工具 execute.before hook（会话团队模式硬拦截 + 沙箱工具 hook）、三个 session hook（`context`/`compaction`/`generate`）、子代理、模型工具和 25 个 RPC。插件通过 `ctx.storage` 的 `settings` 键读写自身设置（含 `sidebar`、`memberAvatars` 与 `memberActions` 字段）；团队模式与团队数据使用独立的 `ctx.storage` 键。
 - **RPC 导出**：根目录 `rpc.ts` 重新导出 `src/rpc.ts` 的 `AgentTeamRpc` 定义。
 - **包信息**：`package.json` 中 `"type": "module"`，运行时依赖 `@opencode/plugin`；源码直接以 TypeScript 运行（Bun），不包含编译产物。
 - **外部要求**：启用并行写入时要求本机 `git >= 2.38`；启用成员沙箱时当前仅支持 macOS 且存在可执行的 `/usr/bin/sandbox-exec`（Linux/Windows 尚无后端，启用即 fail-closed）。串行模式与日志功能不依赖 worktree 功能。插件不读取或写入私有凭证，不包含写死的本机路径，状态通过 `ctx.storage` 持久化。
@@ -153,27 +153,29 @@ capabilities = ["server-write", "windows"]
 
 - `src/index.ts` 通过 `ctx.session.hook("context"|"compaction"|"generate", ...)` 注册三个 hook（同时保存 registration 以便 teardown `dispose`）；任一注册失败只告警并令 `ctx.__teamSessionHooksReady = false`，不阻塞插件启动。`context` hook 额外开启系统指引注入。
 - 三个 hook 均只做无锁读取：`ctx.session.get` + `ctx.storage.get`（及根会话解析/草稿认领），**绝不调用 `engine.exclusive`、`snapshot` 或依赖引擎内存锁**，避免与“引擎持锁发送 prompt”形成死锁；测试通过在持锁状态下调用 hook 验证。读取当前团队状态仅同步读取引擎内存 Map（`findTeamBySession`），不做加锁 RPC。
-- 模式关闭时，三个 hook 都从 `event.tools` 删除全部 10 个 `team_*` 工具（`TEAM_TOOL_NAMES`），不修改其他工具；开启时保留原工具集合。子会话按继承结果同样过滤。
+- 模式关闭时，三个 hook 都从 `event.tools` 删除全部 12 个 `team_*` 工具（`TEAM_TOOL_NAMES`），不修改其他工具；开启时保留原工具集合。子会话按继承结果同样过滤。
 - 开启且为根会话时，仅 `context` hook 向 `event.system` 追加纯文本 `SystemPart`（`{ type: "text", text }`）系统指引；`compaction`/`generate` 不注入指引。指引内容按状态分支：
   - 无团队：对需要实际执行/改文件/交付的任务，自动调用 `team_create`（从用户提示词提炼 `title`/`brief`/`acceptanceCriteria` 等）并紧接着立即调用 `team_propose_plan`（提炼可执行的任务、角色、验收标准、`writeScopes` 与必需证据），不要要求用户手动叫它建团；简单问答、解释、方案讨论或只读查阅可直接回答，无需建团。
-  - 已有团队：明确禁止再次调用 `team_create`，同一根会话始终复用同一团队。`planning` 提示按计划状态提交 `team_propose_plan`（`awaiting_approval` 等待人类批准、`rejected` 按退回原因重提）；`active`/`blocked`/`integration_ready` 提示按团队流程处理阻塞/裁决、用 `team_add_task` 补充遗漏并在全部通过后 `team_finalize`；`awaiting_acceptance`/`completed` 明确要求用户要求继续交付或补充遗漏时直接调用 `team_add_task` 在同一团队追加任务重新激活（不调用 `team_create`，上一份最终报告归档，历史任务/证据/审查结论保留）；`cancelled` 明确为终态、当前会话不能复活或重建团队，如需新团队应在新的根会话开始。
+  - 已有团队：明确禁止再次调用 `team_create`，同一根会话始终复用同一团队。`planning` 提示按计划状态提交 `team_propose_plan`（`awaiting_approval` 等待人类批准、`rejected` 按退回原因重提）；`active`/`blocked`/`integration_ready` 提示按团队流程处理阻塞/裁决、用 `team_add_task` 补充遗漏或 `supersedes` 替代旧任务、按人类要求用 `team_retry_task` 重试 blocked 任务或 `team_cancel_task` 取消任务，并在全部通过后 `team_finalize`；`awaiting_acceptance`/`completed` 明确要求用户要求继续交付或补充遗漏时直接调用 `team_add_task` 在同一团队追加任务重新激活（不调用 `team_create`，上一份最终报告归档，历史任务/证据/审查结论保留）；`cancelled` 明确为终态、当前会话不能复活或重建团队，如需新团队应在新的根会话开始。
 - **自动建团是提示词级引导而非强制**：模型可能不遵循指引（例如未自动调用 `team_create`）或在简单问答中过度建团；插件不自动替模型调用工具，也不阻止模型忽略指引直接回答。
 
 **硬拦截与 `createTeam` 二次校验**
 
-- `ctx.tool.hook("execute.before", ...)` 先执行 `evaluateToolGuard`，再执行原有 `evaluateSandboxToolHook`。`evaluateToolGuard` 对 10 个 `team_*` 工具（支持 `event.tool` 与 `event.info.name`）检查根会话模式：关闭时直接抛中文错误“当前根会话已关闭「团队」模式，团队工具不可用；请在根会话打开「团队」开关后重试（子会话继承根会话设置）”；非团队工具不拦截，开启时继续交给沙箱 hook。
+- `ctx.tool.hook("execute.before", ...)` 先执行 `evaluateToolGuard`，再执行原有 `evaluateSandboxToolHook`。`evaluateToolGuard` 对 12 个 `team_*` 工具（支持 `event.tool` 与 `event.info.name`）检查根会话模式：关闭时直接抛中文错误“当前根会话已关闭「团队」模式，团队工具不可用；请在根会话打开「团队」开关后重试（子会话继承根会话设置）”；非团队工具不拦截，开启时继续交给沙箱 hook。
 - 引擎 `createTeam` 在确认顶层会话后再次调用 `assertTeamModeEnabled`，模式关闭时抛错拒绝，即使绕过工具/插件 hook 或直接调用内部入口也不能建团。
 - 模式关闭只影响 `team_*` 工具的可见性与调用；permission hook、沙箱 permission allowlist 与沙箱 execute.before 行为不变。团队模式不是安全沙箱或权限边界，不限制非团队工具。
 
-## 4. 模型工具（10 个）
+## 4. 模型工具（12 个）
 
-工具通过 `ctx.tool.transform` 全局注册（`options: { codemode: false }`）；每次模型请求由 session hooks 按根会话团队模式过滤 `event.tools`：关闭时移除全部 10 个 `team_*`，开启时保留。具体调用权限仍由引擎身份/阶段/模式校验（`createTeam` 另做模式二次校验）。启用沙箱的成员因权限 allowlist 与 execute.before hook 只能调用只读/团队工具和条件允许的编辑工具。
+工具通过 `ctx.tool.transform` 全局注册（`options: { codemode: false }`）；每次模型请求由 session hooks 按根会话团队模式过滤 `event.tools`：关闭时移除全部 12 个 `team_*`，开启时保留。具体调用权限仍由引擎身份/阶段/模式校验（`createTeam` 另做模式二次校验）。启用沙箱的成员因权限 allowlist 与 execute.before hook 只能调用只读/团队工具和条件允许的编辑工具。
 
 | 工具 | 调用方 | 职责与关键约束 |
 | --- | --- | --- |
 | `team_create` | 仅顶层主会话 | 创建并绑定团队。根会话团队模式关闭时拒绝（`createTeam` 二次校验）；子会话或已有团队的会话会被拒绝；每个顶层根会话始终只能复用一个团队。根会话默认开启模式且尚无团队时，系统指引提示模型对需要实际执行/交付的任务自动调用本工具并立即提交计划，无需用户手动要求；简单问答可直接回答。参数：`title`、`brief`、`acceptanceCriteria`（至少 1 条）、可选 `template`、`risk`、`concurrency`（1-8）、`maxRetries`（0-5）。并发取 `min(模板/入参, 全局 maxConcurrency)`，锁定创建时的模板、并行写入与沙箱配置。启用沙箱但 hook/后端不可用时拒绝创建（fail-closed）。 |
 | `team_propose_plan` | 仅团队负责人会话 | 提交或重新提交计划。仅 `team.status === "planning"` 时可调用；计划包含 `summary` 与 1-80 个任务，整体替换旧任务并生成新 `planRevision`。校验任务 ID、角色归属、验收标准、依赖引用与环、实现/审查独立性、`writeScopes` 合法性和证据类型。 |
-| `team_add_task` | 仅团队负责人会话 | 在同一根会话的已批准计划团队中追加一个任务，用于处理退回、补充遗漏或交付后继续新需求。`awaiting_acceptance` 与 `completed` 会归档上一份 `finalReport` 到 `finalReports`（上限 10）并重新激活同一团队（serial 直接 `active` 追加；parallel 要求工作区干净并预检后基于当前 HEAD 重建集成分支/工作树，工作区不干净返回可执行中文错误）；`cancelled` 拒绝且不可复活；非重开场景下并行 `apply_failed`/`pending_apply` 拒绝。重开后清除当前 `finalReport`/验收状态与 `approvals.final`/`completedAt`/`dispatchPaused`，保留全部历史任务/证据/verdict；新任务初始为 `pending`，随后遵守 `autoDispatch`/并发/依赖/门禁；依赖不能引用已取消任务。没有任务总数上限。详见 4.4。 |
+| `team_add_task` | 仅团队负责人会话 | 在同一根会话的已批准计划团队中追加一个任务，用于处理退回、补充遗漏或交付后继续新需求。`awaiting_acceptance` 与 `completed` 会归档上一份 `finalReport` 到 `finalReports`（上限 10）并重新激活同一团队（serial 直接 `active` 追加；parallel 要求工作区干净并预检后基于当前 HEAD 重建集成分支/工作树，工作区不干净返回可执行中文错误）；`cancelled` 拒绝且不可复活；非重开场景下并行 `apply_failed`/`pending_apply` 拒绝。重开后清除当前 `finalReport`/验收状态与 `approvals.final`/`completedAt`/`dispatchPaused`，保留全部历史任务/证据/verdict；新任务初始为 `pending`，随后遵守 `autoDispatch`/并发/依赖/门禁；依赖不能引用已取消任务。可选 `supersedes`（旧任务 ID 数组）在同一事务内原子取消这些旧任务并记录 `supersededBy`（仅 `blocked`/`pending`/`rework`；遇已完成下游拒绝、未完成下游须一并列入；新任务 `blockedBy` 不能引用被替代任务）。没有任务总数上限。详见 4.4、4.5。 |
+| `team_cancel_task` | 仅团队负责人会话 | 软取消任务（`taskID` 必填，可选 `reason`、`cascade`、`expectedRevision`）。`done` 拒绝；`cancelled` 幂等成功。存在未完成下游时须传 `cascade: true` 一并取消，否则拒绝并返回 `affectedTaskIDs`；存在已完成下游时拒绝。退休 owner/reviewer 席位、清理并行审查快照、写入 `cancelReason`/`cancelAt` 并保留任务对象、证据、verdict 与工作树路径（不物理删除）。返回 `{ ok, team, cancelledTaskIDs, message }`（拒绝时含 `affectedTaskIDs`）。取消不可逆。 |
+| `team_retry_task` | 仅团队负责人会话 | 重试 `blocked` 任务（`taskID` 必填）。仅 `blocked` 任务可重试；合并冲突任务先校验冲突文件是否都在 `writeScopes` 内，并行审查阶段阻塞会清理旧审查快照并重新派发独立审查；其他任务恢复为 `rework`（有 owner）或 `pending`（无 owner）并递增 `retryCount`（无上限）。返回 `{ ok, team, message }`；非根会话/非 blocked 任务返回 `{ ok: false, error }`。详见 4.5。 |
 | `team_finalize` | 仅团队负责人会话 | 提交最终报告（`summary`、`acceptance` 映射、`residualRisks`、可选 `changedFiles`）。要求计划已批准、非取消/完成、全部任务已解决（`done`/`cancelled`）且**至少一个 `done`**，并行团队必须已成功回写。`acceptance` 至少 1 条，`met: false`/`status: "not_met"` 拒绝；`taskIDs` 不能引用不存在或已取消的任务。全部取消时拒绝提交。成功后进入 `awaiting_acceptance`。 |
 | `team_status` | 负责人或团队成员 | 查看当前会话所属团队的状态摘要（计划、并发、暂停及原因、沙箱状态、任务、证据计数、依赖、阻塞、assignmentRound、取消原因、最近审查意见、最终报告等）。摘要末尾列出 `toSessionID` 等于当前会话的最近至多 5 条消息及投递状态。 |
 | `team_message` | 负责人或团队成员（已退休/取消成员拒绝） | 发送团队消息。输入：`text`（必填，trim 后 1-2000 字）、`to`（可选，默认 `"lead"`；支持 `"lead"`、`"owner:<任务ID>"`、`"reviewer:<任务ID>"`）、`teamID`（可选，防串）。负责人可发给任意可解析目标；普通成员仅可发给负责人或同一任务（同 `taskID`）的 owner/reviewer；不能发给自己。发送时验证收件人绑定/活跃阶段（lead 始终有效；owner/reviewer 必须是有效在职成员、任务未取消且仍为当前席位；owner 含 blocked 当前绑定，reviewer 含 review 或 blocked review 阶段）；终态团队拒绝。消息写入 `team.messages`（最多 200 条）并立即尝试投递；失败保留待重试，收件人退休/失效时停止投递。 |
@@ -222,8 +224,15 @@ capabilities = ["server-write", "windows"]
 - **输入校验与原子性**：新任务先复用 `validateTaskGraph`、角色/证据/scope 与 DAG 校验，校验失败或并行预检/清理失败时不会进入重开流程、原团队状态与报告保持不变；并发 `team_add_task` 在引擎 `exclusive` 锁内串行，最终报告只归档一次。
 - **串行模式**：直接 `status = "active"` 追加新任务，不改动主工作区旧文件，旧任务保持原状态；新任务按现有 `autoDispatch`、并发上限、依赖、人工门禁与写入范围锁派发（`autoDispatch=false` 时保持 `pending`，直到 `dispatchNow` 或重新开启自动派发）。
 - **并行模式**：重开成为 `active` 前必须通过 `validateParallelRepo` 预检（工作区必须干净、含未跟踪文件；仓库根/相对目录须与团队记录一致，否则报错），随后 `purgeParallelArtifacts` best-effort 移除本团队旧 worktree（`retainedWork`、当前/历史成员与任务/审查/集成路径）并删除 `agent-team/<teamID>/` 下全部分支（含旧版本残留分支），再把 `baseCommit/baseRef` 更新为当前 HEAD/分支、`integrationHead/appliedHead` 设为当前 `baseCommit`、`integrationState = "pending"`、清理 `applyError`/`integrationWorktreePath`/`retainedWork` 与旧任务的 worktree 路径字段，并基于当前 HEAD 重新创建集成分支与集成工作树（`ensureParallelIntegration`）。若清理后仍有残留 worktree 或分支，返回可执行中文错误（提示残留数量并请处理占用或手动清理后重试）；此时团队状态尚未改写，但清理过程为 best-effort，失败前可能已移除部分旧工作树/分支。新的写任务工作树以当前 HEAD 为基线，后续回写从当前 `appliedHead` 继续增量应用。
-- **返回值与工具描述**：成功返回 `{ ok: true, team, reopened: true, message: "任务 <id> 已追加并等待派发。" }`（普通追加 `reopened: false`）；`team_add_task` 工具描述、`team_create` 的 leadWorkflow 说明与系统指引均明确“同一会话复用同一团队、不要重复 `team_create`”。
+- **返回值与工具描述**：成功返回 `{ ok: true, team, reopened: true, message: "任务 <id> 已追加并等待派发。" }`（普通追加 `reopened: false`；带 `supersedes` 时额外返回 `supersededTaskIDs` 并在消息中列出被替代取消的任务）；`team_add_task` 工具描述、`team_create` 的 leadWorkflow 说明与系统指引均明确“同一会话复用同一团队、不要重复 `team_create`”。
 - **相关守卫**：`completed`/`cancelled` 团队仍拒绝生命周期 RPC（暂停/恢复/取消任务/编辑/改派/取消团队等，见 5.3）；`acceptFinal`、`cleanupRetained`、`deleteTeam` 等终态语义保持不变；`finalize` 与 `retryApply` 仍要求全部任务已解决且至少一个 `done`，重开后旧 `done` 任务仍算交付物但新任务未解决前不能提交报告或回写。
+
+### 4.5 `team_add_task(supersedes)` 与任务取消/重试
+
+- **原子替代（`supersedes`）**：`addTask` 接受 `{ task, supersedes }`。新任务先按既有 `validateTaskGraph`、角色/证据/scope 与 DAG 校验；`supersedes` 仅允许引用 `blocked`/`pending`/`rework` 任务，`done`/`in_progress`/`review`/`cancelled` 与不存在 ID 直接拒绝。被替代任务的下游闭包中若存在 `done` 任务则拒绝；存在未完成下游（`pending`/`rework`/`blocked`/`in_progress`/`review`）时必须由调用方把这些下游也全部列入 `supersedes`，不静默级联；新任务的 `blockedBy` 不能引用被替代任务。
+- **同一事务内提交**：校验与并行重开预检通过后，在 `exclusive` 事务内把被替代任务标为 `cancelled`（`cancelReason="被新任务 <id> 替代"`、`cancelAt`、`supersededBy=<新任务 ID>`，清 `mergeConflict` 与阻塞字段）、退休 owner/reviewer 席位（`retiredReason` 同上；并行任务清理审查快照但保留任务/工作树路径与分支供审计与终态清理）、追加新任务并只调用一次 `commit`/emit（事件 reason 为 `task.added`，活动文本包含替代信息，另写一条 `task.cancelled` 审计活动）；不会因中间态触发 `afterAllDone`/`integration_ready`。
+- **取消（`team_cancel_task` → `cancelTask`）**：底层语义见 5.3「取消任务」；工具要求根会话并做 `expectedRevision` 校验，`ok:false` 时输出 `错误：...` 与受影响任务列表，`cascade` 未开启时提示可传 `cascade=true`。任务不物理删除，取消不可逆。
+- **重试（`team_retry_task` → `retryTask`）**：工具层要求根会话（`retryTask` 使用 `rootTeam` 校验，成员/其他会话返回“只有团队根会话可以执行该操作”），仅 `blocked` 任务可重试；合并冲突校验 `conflictFiles` 是否都在 `writeScopes` 内，并行审查阻塞清理旧审查快照并重新派发独立审查，其他任务恢复为 `rework`（有 owner）或 `pending`（无 owner），`retryCount` 递增且无次数上限。成功后按 `autoDispatch` 派发或 `afterAllDone`。
 
 ## 5. 标准工作流
 
@@ -399,7 +408,7 @@ capabilities = ["server-write", "windows"]
   - `* * => deny`；
   - `read * => allow`、`read *.env => allow`、`read *.env.* => allow`、`read *.env.example => allow`；
   - `grep * => allow`、`glob * => allow`；
-  - 全部 10 个团队工具（含 `team_exec`）`allow`；
+  - 全部 12 个团队工具（含 `team_exec`）`allow`；
   - `edit * => deny`；
   - 非审查者且任务为 `write` 时，对每个 `writeScope` 追加 `edit <scope> allow` 与 `edit <scope>/** allow`（这仍只是原生 edit 规则的 allowlist，不是 OS 内核沙箱）。
 
@@ -464,8 +473,8 @@ hook 行为：
 
 **权限与工具 hook 双层约束**
 
-- 会话权限规则见 7.1：启用沙箱的成员默认 deny 全部，只允许 `read/grep/glob`（含显式 `.env*` allow，读放开）、10 个团队工具以及 workspace-write 写任务的 edit scopes；原生 shell/execute（Code Mode）/subagent/webfetch/websearch/browser/MCP/未知工具不在 allowlist。
-- `ctx.tool.hook("execute.before", ...)` 的注册顺序为 `evaluateToolGuard`（会话团队模式，见 3.7）→ `evaluateSandboxToolHook`。模式关闭时 `team_*` 先在模式守卫抛中文错误；其余工具再进入沙箱 hook。沙箱 hook 仅对非终态沙箱团队生效：若成员/任务记录显示成员已取消/退休或任务已取消，则对该会话的**任何工具调用**（包括已知/未知/空工具名）直接抛错 `成员已退休或任务已取消，禁止调用任何工具`（不再 no-op 放行）；对在职活跃成员，`codemode === true` 一律拒绝；允许的调用为 `read`/`grep`/`glob`、全部 10 个团队工具，以及在有效模式 `workspace-write`、非 review 阶段、`task.mode === "write"` 时的 `edit`/`write`/`patch`；其余（`shell`、`execute`、`subagent`、`webfetch`、`websearch`、`browser`、MCP、未知）抛错阻断，提示使用 `team_exec` 或允许的只读/团队工具并调用 `team_report_blocker`。未知会话（无 `agentTeam` metadata/读取失败）、非沙箱团队、终态团队在沙箱 hook 中直接放行 no-op；活跃沙箱团队中找不到 member/task 且不满足退休/取消条件时也 return。
+- 会话权限规则见 7.1：启用沙箱的成员默认 deny 全部，只允许 `read/grep/glob`（含显式 `.env*` allow，读放开）、12 个团队工具以及 workspace-write 写任务的 edit scopes；原生 shell/execute（Code Mode）/subagent/webfetch/websearch/browser/MCP/未知工具不在 allowlist。
+- `ctx.tool.hook("execute.before", ...)` 的注册顺序为 `evaluateToolGuard`（会话团队模式，见 3.7）→ `evaluateSandboxToolHook`。模式关闭时 `team_*` 先在模式守卫抛中文错误；其余工具再进入沙箱 hook。沙箱 hook 仅对非终态沙箱团队生效：若成员/任务记录显示成员已取消/退休或任务已取消，则对该会话的**任何工具调用**（包括已知/未知/空工具名）直接抛错 `成员已退休或任务已取消，禁止调用任何工具`（不再 no-op 放行）；对在职活跃成员，`codemode === true` 一律拒绝；允许的调用为 `read`/`grep`/`glob`、全部 12 个团队工具，以及在有效模式 `workspace-write`、非 review 阶段、`task.mode === "write"` 时的 `edit`/`write`/`patch`；其余（`shell`、`execute`、`subagent`、`webfetch`、`websearch`、`browser`、MCP、未知）抛错阻断，提示使用 `team_exec` 或允许的只读/团队工具并调用 `team_report_blocker`。未知会话（无 `agentTeam` metadata/读取失败）、非沙箱团队、终态团队在沙箱 hook 中直接放行 no-op；活跃沙箱团队中找不到 member/task 且不满足退休/取消条件时也 return。
 - `permission.ts` hook 对启用沙箱的活跃成员额外拒绝 `shell/execute/webfetch/websearch/subagent/browser`；`team_exec` 本身作为工具与 permission 动作由引擎校验并运行在沙箱内。
 
 **`team_exec` 执行细节（`runSandboxedCommand` + Seatbelt profile）**
@@ -508,6 +517,9 @@ hook 行为：
 | `sandboxNetwork` | `"deny"` | `deny`/`allow`；无效值回退 `deny` | 仅随沙箱在团队创建时固化到新团队；已有团队不变 |
 | `sandboxGitWrites` | `"off"` | `off`/`narrow`；无效值回退 `off` | 仅随沙箱在团队创建时固化到新团队；`narrow` 需要同时启用沙箱且 `parallelWrites=true`，否则 `createTeam` 报错拒绝；旧存量串行+narrow 加载时归一化为 `off`；`sandboxMode=off` 时不因 narrow 拒绝 |
 | `roleModels` | `{}` | 仅接受 `ROLES` 中的角色 ID，值为 `{ providerID, id, variant? }` | 全局；影响之后新建的成员会话，已有会话保持原模型；未配置时继承根会话模型 |
+| `sidebar` | `{"layout":"awake","names":{},"fill":{},"needsPlace":"above","needsSize":"small","news":"words","size":"medium"}` | `layout` 必须是 12 种布局之一（`cards` 映射为 `grid`，非法值回退 `awake`）；`names`/`fill` 仅保留合法布局键的布尔值；`needsPlace` 为 `above`/`below`，`needsSize` 为 `small`/`large`，`news` 为 `words`/`icon`/`off`，`size` 为 `small`/`medium`/`large`；非法值逐项回退默认；旧配置中已废弃的动效字段与已移除的旧字段静默忽略 | 全局；控制侧栏分组件的布局/外观与团队面板成员头像卡片排布，修改后 GUI 重绘；详见 8.4 |
+| `memberAvatars` | 7 个角色席位的默认头像（见 8.4） | 仅接受 `ROLES` 中的 7 个角色键，值为 `{ avatarId, material, color }`：`avatarId` 去空白后非空、≤64 字符且不含控制字符；`material` ∈ `flat/solid/glass/metal/plush/sticker/matrix`；`color` 匹配 `^#[0-9a-fA-F]{6}$`；非法或缺失字段回退该角色默认值，未知角色丢弃、缺失角色补齐 | 全局；按角色统一配置侧栏头像，同角色所有成员共享头像（同角色多位成员加序号徽标，见 8.4） |
+| `memberActions` | 7 个角色 → 动作 id（默认全部 `auto`） | 仅接受 `ROLES` 中的 7 个角色键，值为 `auto/typing/review-paper/terminal/blueprint/writing/testing/design/inspect/off`；非法值回退 `auto`，未知角色丢弃，缺失角色补齐 `auto`；旧配置无此字段自动补 `auto` | 全局；控制团队面板成员头像「进行中（working）」成员的道具动作场景，`auto` 按角色默认映射，`off` 关闭道具；详见 8.4 |
 
 `setSettings` 会把传入对象与当前设置合并（浅合并），经 `sanitizeSettings` 清洗后整体写入存储；例如只传 `{ autoDispatch: false }` 不会清空其他字段。设置修改会广播 `reason: "settings"` 的 changed 事件。GUI 设置页说明“这里修改的是新团队的默认值与全局上限；已创建的团队保留自身创建时的并发与重试设置”，沙箱三组设置也仅影响新团队。
 
@@ -520,7 +532,7 @@ RPC 命名空间为 `agent-team`。方法表共 25 个：除 `listTeams`、`getS
 | 方法 | 主要输入 | 说明 |
 | --- | --- | --- |
 | `snapshot` | `sessionID` | 返回当前会话所属团队的完整公开快照（含计算字段：成员/负责人 token 与 cost、活跃计数、暂停/沙箱/assignment 等全部公开状态）、设置、模板和角色，以及**无论有无团队都返回**的 `teamMode`：`{ enabled, explicit, rootSessionID, isRoot, defaultEnabled: true }`。`enabled` 为根会话当前模式（子会话继承根设置），`explicit` 表示根会话是否存在显式 `team-mode` 记录，`rootSessionID` 为解析出的根会话（无法解析根时 `isRoot: false`、回退请求会话 ID，不认领草稿并按默认开启降级），`isRoot` 表示请求会话是否为根，`defaultEnabled` 恒为 `true`。无团队时返回 `team: null` 及 `teamMode`/模板/角色。成员会话查询也会解析到根团队。 |
-| `listTeams` | 无必需字段 | 返回所有已加载团队的摘要（标题、状态、计划、revision、任务完成数、运行成员数等，按更新时间倒序）与设置；隔离/降级团队不进入加载列表。 |
+| `listTeams` | 无必需字段 | 返回所有已加载团队的摘要（标题、状态、计划、revision、任务完成数、运行成员数等既有字段保持向后兼容，按更新时间倒序）与设置；新增 `members`（`id/role/phase/status/taskID/sessionID/createdAt`，退休成员附带 `retiredAt/retiredReason/retiredSeat`）与 `needs`（`awaitingPlan`、`pendingGates: [{ taskID, title, role? }]`、`awaitingAcceptance`、`blocked`、`dispatchPaused`），供侧栏映射成员头像与“需要你”摘要。隔离/降级团队不进入加载列表；`cancelled` 团队摘要仍会返回，由侧栏过滤不展示。 |
 | `approvePlan` | `sessionID`、可选 `expectedRevision` | 批准待审批计划；已取消或已完成团队直接拒绝；并行团队重新预检仓库并确保集成分支/工作树。`expectedRevision` 与当前 `team.revision` 不一致时返回 `conflict: true` 且不修改。批准后按 `autoDispatch` 派发；若 `team.tasks.length > 0 && allTasksResolved(team)`（包括规划阶段全部取消），无论 auto 开/关都再调用 `afterAllDone` 收敛为 `blocked/no_deliverable`（不重复活动）；正常 pending 计划保持 active/按设置派发。 |
 | `rejectPlan` | `sessionID`、`reason` | 退回待审批计划，记录原因并通过负责人通知队列提示修订重提；已取消或已完成团队直接拒绝。 |
 | `approveTaskGate` | `sessionID`、`taskID` | 人工批准任务门禁；幂等。若团队因只剩待确认任务/其他原因阻塞且非并行回写失败，会恢复 `active` 并在自动派发开启时派发。 |
@@ -545,7 +557,7 @@ RPC 命名空间为 `agent-team`。方法表共 25 个：除 `listTeams`、`getS
 | `setTeamMode` | `sessionID`（**根会话**）、`enabled`（boolean；仅 `false` 视为关闭） | 在 `exclusive` 锁内设置根会话团队模式并写入 `team-mode:<rootSessionID>`（`{ version:1, enabled, updatedAt }`），广播 changed `reason: "team.mode"`（载荷附 `enabled`、`explicit: true`）。子会话或无法读取会话时抛错（统一返回 `{ ok:false, error }`）。关闭时若根会话存在未结束团队（`planning`/`active`/`blocked`/`integration_ready`/`awaiting_acceptance`）则拒绝并返回含 `status` 的中文错误“当前根会话有未结束的团队…不能关闭团队模式；请先完成最终验收、取消或删除团队”；`completed`/`cancelled` 或无团队允许关闭。成功返回 `{ ok, teamMode, message }`；并发调用按 `exclusive` 串行（后写生效）。 |
 | `setDraftTeamMode` | `directory`（可选；空/缺省回退 `ctx.location.directory`）、`enabled`（boolean；仅 `false` 写入草稿）、`token`（可选，清除时校验） | 目录级草稿待生效开关，不要求 `sessionID`。在 `exclusive` 内读/写 `team-mode-draft:<normalizedDir>`：`enabled:false` 写入 `{ version:1, enabled:false, at, token }`（已有同 token 复用，否则生成新 token；重复关闭会刷新 `at`/token）；`enabled:true` 删除草稿，若传入 `token` 与当前草稿 token 不匹配则返回 `{ ok:true, cleared:false, reason:"token_mismatch", draft }` 并保留新草稿。目录为空且无 `ctx.location.directory` 时报“设置草稿团队模式需要有效的目录”。返回 `{ ok:true, cleared, draft, token?, directory, reason? }`。 |
 
-**RPC 事件**：`changed`（事件名由宿主暴露为 `rpc.agent-team.changed`），载荷 `{ rootSessionID, revision, reason }`（schema `additionalProperties: true`，可附带 `enabled`/`explicit` 等额外字段）；仅作刷新提示，不持久化，客户端收到后应重新调用 `snapshot` 获取权威状态。常见 reason 含 `settings`、`team.mode`、`team.deleted`、`team.projection.rebuilt`、`team.projection.rebuilt.data_loss`、`team.message.delivery`、`member.updated` 等。设置变更事件为 `{ rootSessionID: "", revision: 0, reason: "settings" }`；删除团队事件为 `{ rootSessionID: team.id, revision: 0, reason: "team.deleted" }`；团队模式切换事件为 `{ rootSessionID: <根会话>, revision: 0, reason: "team.mode", enabled, explicit: true }`，GUI 监听后更新本地模式缓存并刷新快照。
+**RPC 事件**：`changed`（事件名由宿主暴露为 `rpc.agent-team.changed`），载荷 `{ rootSessionID, revision, reason }`（schema `additionalProperties: true`，可附带 `enabled`/`explicit` 等额外字段）；当对应活动带 `type` 时额外携带 `detail`，字段为 `type/taskID/role/sessionID/fromRole/toRole/toSessionID/toTaskID` 以及可选的 `fromSessionID/authorMemberID/reviewerMemberID/reviewerRole/evidenceCount/reworkCount`。仅作刷新提示，不持久化，客户端收到后应重新调用 `snapshot` 获取权威状态。常见 reason 含 `settings`、`team.mode`、`team.deleted`、`team.projection.rebuilt`、`team.projection.rebuilt.data_loss`、`team.message.delivery`、`member.updated` 等。设置变更事件为 `{ rootSessionID: "", revision: 0, reason: "settings" }`；删除团队事件为 `{ rootSessionID: team.id, revision: 0, reason: "team.deleted" }`；团队模式切换事件为 `{ rootSessionID: <根会话>, revision: 0, reason: "team.mode", enabled, explicit: true }`，GUI 监听后更新本地模式缓存并刷新快照。
 
 ### 8.3 GUI 能力（`gui/init.ts`）
 
@@ -553,7 +565,7 @@ RPC 命名空间为 `agent-team`。方法表共 25 个：除 `listTeams`、`getS
   - 根会话：按快照 `teamMode` 显示开/关；快照加载前默认按开启展示，子会话依据宿主 `Sessions` 的 `parentId/parentID` 在首帧即隐藏开关（`return null`），`teamMode.isRoot === false` 也隐藏。点击调用 `setTeamMode({ sessionID, enabled })`，先写 10 秒乐观覆盖值刷新 UI；成功用返回的 `teamMode` 更新本地缓存、`Toast.Success` 并 `changed.Fire()`/刷新快照；RPC 异常或 `ok:false`（例如有未结束团队时后端拒绝关闭）时移除乐观覆盖、`changed.Fire()` 回滚视觉状态并 `Toast.Error` 展示后端中文错误。
   - 草稿态（`props.sessionId` 为空）：显示草稿开关，默认开启，本地按规范化目录维护 `draftMode`；点击调用 `setDraftTeamMode({ directory, enabled, token? })`，成功后写入本地草稿缓存/更新 token 并刷新，失败恢复上一状态并 Toast；清除时服务端返回 `token_mismatch` 则保留关闭视觉、更新为较新 token 并 Toast 提示“其他窗口已更新草稿待生效状态，未能自动清除，请重试”。草稿目录为空导致无法确定目录时 Toast 报错。离开草稿切到既有会话、切换目录或路由会话变化时异步清除服务端草稿（带 token）；若检测到切到“草稿提交后新建的根会话”，只清本地缓存、保留服务端草稿给 session hook 认领；RPC 在途时到达的离开动作排队（`pendingDepartures`）并在完成后补清，避免旧窗口误删新草稿。
   - 监听 `rpc.agent-team.changed` 且 `reason === "team.mode"`：用载荷 `enabled`/`explicit` 更新对应根会话的 `sessionMode` 与乐观覆盖，刷新快照并触发 `changed.Fire()`。其余既有 composer 团队状态胶囊、团队面板、看板与设置页布局和文案保持不变；GUI 不提供 `team_add_task`/团队重开按钮（重开由模型工具触发）。
-- **团队面板（侧边栏 `team`）**：从 `snapshot` 展示团队摘要、状态/风险/并行/沙箱/暂停/回写失败徽章、进度条（分母排除已取消任务）、计划待批准卡片、最终报告待验收卡片、自动派发关闭时的手动派发按钮、暂停横幅（含原因/时间与「恢复派发」按钮；顶部/输入框胶囊显示「暂停派发」）、成员列表、任务卡片、团队消息区、最近 12 条动态、指标（首次通过率按 done/已完成任务计算）以及打开看板/取消团队入口。
+- **团队面板（侧边栏 `team`）**：从 `snapshot` 展示团队摘要、状态/风险/并行/沙箱/暂停/回写失败徽章、进度条（分母排除已取消任务）、计划待批准卡片、最终报告待验收卡片、自动派发关闭时的手动派发按钮、暂停横幅（含原因/时间与「恢复派发」按钮；顶部/输入框胶囊显示「暂停派发」）、成员列表、任务卡片、团队消息区、最近动态（按任务分组 + 可折叠组头，最多 24 条）、指标（首次通过率按 done/已完成任务计算）以及打开看板/取消团队入口。
 - **暂停/恢复入口**：面板摘要、看板摘要与输入框胶囊按 `dispatchPaused` 显示「恢复派发」或「暂停派发」；暂停调用带可选原因 Prompt 与 `expectedRevision`；恢复调用确认后带 `expectedRevision`；暂停中 `dispatchNow` 入口隐藏/不可用。
 - **任务卡片**：显示状态、实现/审查角色、依赖及状态（cancelled 显示为取消）、`writeScopes` 摘要、分支与提交哈希、证据/审查计数、冲突文件、集成错误、阻塞原因、取消原因/时间、审查反馈、首次通过标记、改派/编辑次数；提供「批准高风险任务」「重试任务」；任务非 `done`/`cancelled` 且团队非终态时提供「改派实现者」「改派审查者」「取消任务」；仅 pristine pending 且非终态团队显示「编辑任务」（JSON patch Prompt，必填非空对象、合法 JSON、至少一个字段）。改派 Prompt 可留空保持角色或输入新角色 id；遇到旧工作树未提交 WIP 拒绝时弹出破坏性二次确认「丢弃并改派」并以 `discardWip: true` 重试；其他失败提示错误。
 - **终态操作（面板最终卡片、看板最终卡片、输入框胶囊）**：`completed`/`cancelled` 团队显示终态横幅；若为并行团队且 `hasRetainedWork(team)` 为真（存在非空 `retainedWork.worktrees/branches`、`retainedWork` 缺少数组字段，或任一成员 `cleanup === "session_kept"`），显示「清理保留工作树」（破坏性确认，调用 `cleanupRetained`）；无保留工作时显示「删除团队记录」（破坏性确认，调用 `deleteTeam`）。操作使用团队根会话 ID（`actSession`）；删除确认文案说明记录删除后同根会话可重新创建。`runAction` 成功提示与删除均优先展示后端返回的 `message`：清理部分残留（`retained:true`）展示残留提示，删除返回 `cleanupPending:true` 时提示“团队已标记删除，清理将在后续自动重试”且**仍按成功处理**、继续清理本地缓存/刷新；只有 `ok:false`（如 tombstone 写失败）才报错并保留团队。
@@ -563,10 +575,73 @@ RPC 命名空间为 `agent-team`。方法表共 25 个：除 `listTeams`、`getS
 - **任务看板（右侧边栏面板 `team-board`）**：作为右侧边栏标签页与「团队」面板并列打开，不再弹出独立辅助窗口；顶部提供状态筛选下拉框（全部 / 未完成 / 待办 / 进行中 / 审查中 / 已阻塞 / 已完成 / 已取消，按团队记忆；未完成显示四列未结束状态，单状态只显示对应列并沿用列内滚动）；支持多团队切换（基于已缓存团队）、刷新列表、刷新快照、打开团队面板、暂停/恢复派发、查看计划与最终报告卡片；六列布局（待办、进行中含 `rework`、审查中、已阻塞、已完成、已取消），在侧边栏宽度下自适应列数；终态团队的清理保留工作树/删除团队记录按钮位于其最终卡片中；进度与计数排除已取消任务并单独显示“已取消 N”。
 - **输入框胶囊（`team`）**：显示团队状态摘要（含暂停徽章）并展开快捷操作（打开面板、打开看板、刷新快照、按状态显示批准计划、批准门禁、接受/退回最终报告、暂停/恢复派发、继续派发、提醒负责人、取消团队，以及终态下的清理保留工作树或删除团队记录）。任务级编辑/改派/取消入口在面板/看板任务卡片中。
 - **会话头部徽章**：展示当前团队运行成员数，点击切换团队面板。
-- **设置页（`settings`）**：修改全局设置（默认模板、并发上限、最大返工次数、自动派发、并行写入）、「沙箱」设置组（沙箱模式/沙箱网络/沙箱 Git 写三个下拉及说明）与 7 个角色模型下拉（“默认（继承主会话模型）”或可选模型）；包含读写失败提示与保存并发控制。沙箱说明明确：**读策略为放开**（可读 `.env`/HOME 等可读文件，仅限制写入与网络，不要依赖沙箱隐藏 `.env`/密钥）；启用沙箱需 macOS `sandbox-exec` 可用，否则创建团队报错；`narrow` 仅适用于同时启用沙箱与并行写入的新团队，串行/非并行团队启用沙箱时保持 `off`，否则创建团队报错；设置仅对新团队生效（创建时固化）。
+- **团队侧栏已停用**：`gui/init.ts` 不再注册 `sidebar.section` 的 `team-sidebar` slot；团队状态、成员头像与审批按钮集中在右侧「团队」面板与「任务看板」，仅保留待审批 Toast 与输入框团队开关。`gui/sidebar.ts` 的 12 布局引擎仍驱动团队面板头像墙与设置页预览。
+- **设置页（`settings`）**：分为「通用」「角色模型」「侧栏」三个页签。通用页修改全局设置（默认模板、并发上限、最大返工次数、自动派发、并行写入）与「沙箱」设置组（沙箱模式/沙箱网络/沙箱 Git 写三个下拉及说明）；角色模型页提供 7 个角色模型下拉（“默认（继承主会话模型）”或可选模型）；侧栏页提供 Bots 风格预览、侧栏外观设置（布局、成员名称、`awake`/`pile` 的填充开关、需要你位置/尺寸、新消息显示方式、成员头像尺寸）、7 个角色头像选择器与「成员动作」分组（7 个角色各一个动作下拉：`自动（按角色默认）` / 全部动作中文名 / `关闭`，见 8.4）。设置页根节点不自带 `scrollY` 与 `h: "full"`，由宿主设置页统一滚动页头、页签与当前页签内容，避免嵌套滚动造成卡顿；其他面板/看板的滚动配置保持不变。设置搜索目标为 `team.roleModel.*` 时自动切到「角色模型」，为 `team.sidebar.*`/`team.memberAvatar.*`/`team.memberAction.*` 时自动切到「侧栏」。包含读写失败提示与保存并发控制。沙箱说明明确：**读策略为放开**（可读 `.env`/HOME 等可读文件，仅限制写入与网络，不要依赖沙箱隐藏 `.env`/密钥）；启用沙箱需 macOS `sandbox-exec` 可用，否则创建团队报错；`narrow` 仅适用于同时启用沙箱与并行写入的新团队，串行/非并行团队启用沙箱时保持 `off`，否则创建团队报错；沙箱设置仅对新团队生效（创建时固化）。
 - **命令与提及**：注册命令/斜杠命令 `/team`（切换团队面板）、`/team-board`（打开任务看板）、`/team-settings`（打开设置）；提供「团队角色」mention provider，在输入框中补全角色文本（仅文本补全，不直接创建会话）。
 - **日志诊断 GUI**：当前**没有**团队日志状态/重建的 GUI 按钮或面板；`getTeamJournalStatus` / `rebuildTeamProjection` 仅通过 RPC 调用（见 8.2）。
 - GUI 通过 RPC 拉取快照并以短间隔轮询兜底，同时监听 `rpc.agent-team.changed` 事件提示刷新（含 `team.mode` 更新模式缓存）；渲染层以 `team.revision` 做旧快照丢弃。
+
+### 8.4 团队侧栏与成员头像（Bots 风格）
+
+- **侧栏分区已移除**：按用户要求不再在左侧栏挂载任何智能体团队分区（无「智能体团队」标题、无成员头像与审批行），彻底避免侧栏频闪；计划审批、门禁与成员查看均在右侧「团队」面板完成。
+- **状态映射与“需要你”分组**：团队级 `needs` 优先落地到成员——`awaitingPlan`/`awaitingAcceptance` 使主代表（架构师或首位成员）进入 `waiting`；`pendingGates` 中与成员 `taskID` 或 `role` 匹配的成员进入 `blocked`；`blocked` 团队全部在职成员进入 `blocked`；`completed` 团队全部休眠（按成员状态 `done`/`idle`，不进入“需要你”）；其余成员按 `status` 映射（`blocked/error` → `blocked`，`running/waiting` → `working`，`done` → `done`，否则 `idle`）。任务面板成员头像墙中，`needsYou(state)`（`waiting`/`blocked`）的成员从主布局 faces 中分离出来单独成组：`needsPlace` 控制该组在主布局上方（`above`）或下方（`below`），`needsSize` 取 `small`（基准头像的 2/3，下限 22）或 `large`（与主位大头像一致的 40–60 尺寸，按宽度自适应）；组内采用 name-aware 网格自动换行（名称显隐遵循 `names` 设置），并为每个需要你成员在名称/头像下方预留 14px 状态行（`waiting` → 黄色 `status-warning`「需要你」，`blocked` → 红色 `status-danger`「已阻塞」，与设置页预览一致；隐藏名称时状态行仍显示在头像下方），计入舞台总高且不重叠不溢出，无需要你成员时不影响布局。
+- **团队面板“成员头像”卡片（纯展示不可点击）**：团队面板（`team`）在摘要下渲染独立「成员头像」卡片（`gui/init.ts` 的 `renderMemberAvatarsSection` 调用 `gui/sidebar.ts` 的 `renderMemberFlowCard`，导出名保持不变），依次呈现：标题「成员头像」+「<任务数> 任务 · <成员数> 成员 · <动态数> 条动态」统计（已移除旧的展示模式提示标签）、团队名称、最近任务条（`t7-review | 标题 · 状态`）、成员头像墙、真实动态行（最近活动文案 + `HH:MM`）与步骤进度轨（只渲染已到达的 `done`/`current` 步骤，未到达的 `todo` 步骤完全不出现，分隔符「—」只插在可见步骤之间，无可见步骤时不渲染 `steps` 行；仅按卡片当前展示任务的 `status`、`reworkCount`（或 `verdicts` 含 fail 兜底）与 `blockedStage` 推导真实进度：`done` 为蓝点 `accent` + `text-weak`（通过步为绿点 `status-success`），`current` 为蓝/绿点 + `text-base` + `weight: medium`；`pending`/`cancelled`/无任务不显示步骤轨，`in_progress` 仅「派发」，首次 `review`「派发 — 提交审查」，`rework`「派发 — 提交审查 — 返工 — 修订」，返工后再 `review` 追到「重新提交」，首次 `done`「派发 — 提交审查 — 通过」（跳过未发生的返工/修订/重新提交），返工后 `done`（`reworkCount>0`）显示全六步，任何 `blocked` 均不显示绿色通过；不再取决于全队 `team.activity` 最大步骤或 `team.messages` 条数）。任务条在任务状态为活动状态（`in_progress` 进行中、`review` 审查中、`rework` 返工中）时，id、标题与状态三处文字均使用宿主原生 `ui.shimmer(formatted, props)` 流光（保留标题 `truncate`+`grow`、状态 `noWrap` 原布局）；非活动状态仍用普通 `ui.text`；宿主/测试桩缺少 `ui.shimmer` 时安全降级为 `ui.text` 并保留原颜色。整张卡片与头像墙均**纯展示不可点击**（`cursor: default`，无 `onPress`/`role`），成员会话跳转保留在下方「成员」分区；直接渲染 `renderMemberAvatarWall` 且传入 `onOpenFace` 时仍支持可点击头像（测试覆盖）。展示成员由 `selectCurrentTeamMembers` 计算：每个任务只保留当前实现者（`authorMemberID`/`ownerSessionID`）与当前审查者（`reviewerMemberID`/`reviewerSessionID`），隐藏被返工/改派替代的旧成员，另保留未绑定任务且 `running/waiting/blocked` 的在职成员；排除退休（`retiredAt`）与 `status=cancelled` 成员，无任务引用时按“任务+席位”取最新成员兜底。
+- **最近动态按任务分组与可折叠组头（含时间线流光与运行点闪烁）**：团队面板「最近动态」取样最近 24 条（`renderPanel` 调用 `renderActivitySection(view, actSession, team, 24)`，最新在前；不足 24 条时 hint 显示实际条数 `来自任务板与成员会话 · 共 N 条`，无动态时保持「暂无动态。」与 hint「来自任务板与成员会话」）。24 条内按 `at` 倒序，并按 `decomposeActivity(item, team).taskID`（缺失时回退 `item.taskID`）分组：同一 taskID 的动态汇为一组；无 taskID 的团队级动态（建队、计划审批、最终验收、团队消息等）归入「团队」组。组间按组内最新一条动态的 `at` 倒序，组内按 `at` 倒序（最新在上），组与组之间用 1px `border-weak` 细分割线（`mx: 5, my: 8`）区分。组头为整行可点击的折叠条（`role: "button"`、`cursor: "pointer"`、`hover: "surface-hover"`、`px: 5, py: 4, radius: 6`、`gap: 6`），依次包含：折叠箭头（`chevron-down` 展开 / `chevron-right` 折叠）、`#taskID` subtle 徽标（「团队」组用「团队」徽标）、任务标题（从 `team.tasks` 按 `task.id === taskID` 取 `task.title`，12px medium 单行 `truncate` 并带 `help` 全名；找不到任务时回退最新动态的 `ev.title` 或原文；团队组无任务标题）、`N 条` 与最新时间（`fmtTime`）。点击组头切换收起/展开，默认展开；状态保存在 `activityGroupCollapsed`，按 `${sectionSessionID}:${groupKey}` 记忆（`groupKey` 为 `task:<taskID>` 或 `team`）并触发 `changed.Fire()`；折叠后该组内部动态行完全不渲染。组内动态行容器统一 `px: 5`（去掉纵向 `pt/pb`），与组头 `px: 5` + 12px chevron 图标组成同一水平列：12px 状态槽中心为 `5 + 12/2 = 11px`，与组头箭头中心完全对齐，正文左起点为 `5 + 12 + 6 = 23px`（`activity-content` 为 `gap: 4`，并承担行间纵向留白 `pt: 4`、`pb: 4`，行间距视觉效果仍为 8px）；组内容由 `activity-group-body:<group.key>`（`pt: 4`）包装，组头与首条动态留 4px、行与行之间由内容列 `pt/pb` 与分割线 `my: 8` 拉开呼吸感；行容器移除 `pt/pb` 后 gutter 的 connector（`grow: 1`）+ 3px tail 撑满整行并连续接到下一行圆点，静态竖线不再出现行间空隙；行级时间线只保留静态元素——12px 状态槽 + 6px 圆点（`tone` 配色）、组内非末行的 1px `clip: true` 静态连接线（底色 `border-weak`）及底部 3px 尾段，动态行尾不再重复渲染 `#taskID` 徽标（统一由组头展示）。流光改为「每个运行中的展开分组仅一条组级连续流光轨道」：只有运行时分组（`activityGroupRunning`：有 `taskID` 的分组须对应任务为 `in_progress`/`review`/`rework`；无 `taskID` 的团队组须 `team.planStatus === "awaiting_approval"` 或 `needs.awaitingPlan` / `needs.pendingGates` 非空，且团队活跃）且组内 ≥2 条动态时才渲染 `activity-flow-track:<group.key>`——该轨道 `pin: { left: 5, top: 10, bottom: 最后一行估算高度 - 6 }`（组内容 `pt: 4` + 槽中心 `6` = 首行圆点中心 `10`，行无 `pt`；末行圆点中心距底为末行估算高减 `6`）、`w: 12`、`align: "center"`、`justify: "start"`、`clip: true`、无 `loop`，与圆点/竖线共用同一 gutter 中心线；其唯一 in-flow 子节点 `activity-flow:<group.key>` 为 `ui.col` 流光容器（`w: 1`、`align: "center"`、`shrink: false`），承载全树唯一的 `loop: "slide:<秒>:0:<正 dy>"`，从组内第一个点连续向下流到最后一个点，不再每行一段各自循环。流光不再是短硬竖条，而是向任务条 `ui.shimmer` 渡光观感靠拢的「亮核 + 渐隐拖尾」多层柔光：容器内自上而下堆叠三层同色 `#86efac`（比 `status-success` 更亮的绿色常量 `ACTIVITY_FLOW_COLOR`）光带——拖尾层高 18px、`opacity: 0.18`，中层高 12px、`opacity: 0.42`，底部亮核高 10px、`opacity: 1`、`radius: 1`，总高 40px（36–52px），底部亮核领先向下、上方拖尾渐隐，形成连续渡光；各子层自身不带 `loop`/`pin`。`dy` 与时长按组内各行 `activityFlowDistance(ev, expanded)`（32–144px，含内容列 `pt/pb` 4，视紧凑单行/元信息/展开收起正文而定）求和估算：轨道跨度为组内行高总和减去最后一行高度，光团从顶边进入并完整滑出底边，`dy = 跨度 + 光团总高度`，时长 `clamp(dy/30, 3, 12)` 秒（比旧的 `clamp(dy/60, 2, 6)` 慢约一半以上，上限放宽到 12 秒）并随展开/收起正文重算；`clip` 保证不溢出、不越过组边界、不跨组。运行点闪烁同样限定在运行中的分组：仅在活跃运行团队中，取「最靠上的可见运行中分组」（跳过折叠组与已完成/静态组）的第一条动态状态点使用宿主原生 `loop: "blink:1.2:0.25"` 持续闪烁；折叠最顶运行中组后运行点移到下一个可见运行中组的首条动态，全部折叠或没有任何运行中分组时全树没有 `blink`/`slide` `loop`。`loop` 只施加在 in-flow 子节点上，绝不施加在 `ui.image` 或任何带 `pin` 的定位节点上；不引入 JS 定时器/轮询重绘，减少动效模式下由宿主自动暂停。
+- **头像墙排布与空态**：舞台宽度随面板宽度自适应：`renderMemberFlowCard` 先扣除卡片自身水平 padding（`pad: 10`，左右共 20）再把宽度传给 `renderMemberAvatarWall`，`flowStageWidth(width,narrow)` 取 `max(200, round(width - (narrow ? 20 : 24)))`（宽度未知时按 340，去掉 520 上限，宽窗口下头像墙随面板宽度线性增长），因此团队面板卡片（测试同样覆盖宽度 340 调用）中 `stageWidth = props.width - 44`，`face-wall` 本身不再依赖 `clip` 裁切溢出；非布局感知模式按最多 4 列的等宽网格排布，1–4 成员只占一行、随行数增长，0 成员显示紧凑空态（高度不超过 100）；`layoutAware=true`（团队面板卡片）时按设置里的「侧栏布局」（12 种）、「成员头像尺寸」（三档）、「成员名称」（`sidebar.names`）、「填满大尺寸位置」（`sidebar.fill`）、「“需要你”的位置/尺寸」（`needsPlace`/`needsSize`）与「新消息」（`news`）排布：`computeLayoutGeometry` 使用 **name-aware 网格引擎**，列宽按成员名字实际像素宽度（CJK/全角按字号、西文约 0.58 字号估算）加间距计算（单格最小约 56px），头像尺寸在 22–60 之间自适应，行高 = 头像 + 名称行（约 `size + 28`；开启 words 气泡带时 +19px；需要你分组额外 +14px 状态行，并为状态文字保留最小列宽 34px），高度随行数增长、不重叠不越界；所有成员都展示（不分页不隐藏；`pile` 的超出部分以「+N」呈现），同角色序号徽标与休眠成员压暗 0.55 保留。`names` 控制非列表布局是否显示头像下名称（`sidebar.names[layout] ?? NAMES_DEFAULT[layout]`，默认 `teams/spotlight/orbit` 显示、其余隐藏），列表布局（`chats`/`names`/`status`）恒显；隐藏名称时行高/列宽/舞台高度重算，不保留空行，头像节点保留完整 `label`/`help` 名称。名字单行显示并带 `help` 全名；单格宽不足约 56px 或名字放不下时隐藏名字（仅保留头像与 `label`/`help` tooltip），不再出现「审查…」这类截断名字；名字宽度足够时完整显示不截断。`fill` 只对 `awake`（默认开）/`pile`（默认关）生效：`awake` 活跃成员或 `pile` 主成员+置顶不足 3 且 `fill=true` 时，按 faces 顺序把最靠前的睡眠成员提升为主位大头像（最多补到 3 个），其余仍在休眠栏/堆叠，提升后的成员保持原状态（仍压暗，不强制唤醒动画），`fill=false` 不提升；不会与需要你分组重复。**新消息摘要**由 `memberNewsText` 为每位成员派生：优先 `team.messages` 中与该成员相关（from/to 角色或 taskID 匹配）的最新一条，否则 `team.activity` 按 `taskID === member.taskID`（无 taskID 时按 role 匹配）从新到旧的第一条可读文本，再否则用任务状态/阶段兜底（如“审查中 · 等待审查”“返工第 N 次”“已完成”）；文本去掉任务前缀并截到约 40 字；需要你（waiting/blocked）成员不显示，无摘要不显示。展示按 `sidebar.news`：`words` 在头像上方渲染圆角气泡（`h:17`、`px:5`、`radius:6`、`surface-2` 填充、`border-weak` 描边、10px `text-strong` 单行省略摘要，`truncate` + `help` 完整摘要，与设置页预览一致），名称仍在头像下方（若该 cell 显示名称），列宽不足（约 <72px）或头像过小（<28px）时自动降级为 `icon` 角标，行高/格高包含 +19px 气泡带；`chats` 行的 words 气泡同样位于头像上方（与预览 `spokenRow` 一致）；`icon` 仅在头像左上角显示成员头像色（`face.color || "accent"`，缺失回退 accent）的圆形 speech-bubble 角标（不占布局空间，图标仍为 `bg-base`、`help` 为摘要），不同成员配色不同且不与右下角序号徽标或右上角需要你标记重叠；设置页预览角标同步取成员色；`off` 不显示。12 种布局语义：`grid` 等大 name-aware 网格（窄屏约 40–48 且 4 列上限，宽屏按 `wideGridMaxCols` 放宽到 6–8 列、头像放大至 53–60 并居中不拉出巨大空白；人多自动加行；旧值 `cards` 映射为 `grid`，非法设置值在清洗与 `layoutOf` 中回退默认 `awake`，`computeLayoutGeometry` 的未知分支仅作防御性 `grid` 兜底）；`dock` 最小 28px 按列宽自动换行并保留名字（名称开关遵循 `names`，宽屏上限放大到 56，不再压扁）；`chats` 行布局（`words` 模式在行上方/头像上方显示圆角摘要气泡 + 约 28px 小头像 + 名字，名称恒显，摘要优先取该成员派生摘要并回退角色/状态；`news=off` 时不显示）；`names` 紧凑列表（18px 小头像 + 名字，一行一人，纵向增长，名称恒显，消息摘要退化为角标）；`status` 分「进行中」（`working/thinking`）与「最近」（其余）两组（需要你成员已单独成组），名称恒显，组标题 + name-aware 网格；`awake` 有活跃与休眠时左右分栏——左区活跃成员大头像 name-aware 网格（`fill` 开启且活跃不足 3 时按顺序提升睡眠成员进左区，无休眠时活跃区占满整宽），休眠卡片 `sleep-rail-card` 的顶部与左区活跃摘要气泡外框/活跃 cell 顶部对齐（同一 `padTop + cardPad` 基准，不再按内容高度垂直居中；活跃成员均无摘要气泡的 `icon`/`off` 布局同样顶部对齐且不越界），左区内水平居中保持不变，且单元格最大宽 240–280px（宽屏不过度拉伸稀疏）；休眠区改为独立弱化卡片 `sleep-rail-card`（`fill: "surface-2"`、`border: "border-weak"`、`radius: 10`，四周 `pad: 8`、与左区间距 ≥8px，替代旧的裸竖向 `awake-divider`），标题「休眠 · N」在卡片内顶部（已去掉标题右侧的 `grow` 横线，仅保留标题文字，宽度严格在卡片内），网格在标题下方且完全落在卡片 bounds 内；窄屏（舞台 ≤520）卡片宽度按实际网格自适应而非固定 42%：`names` 开启、休眠 ≤6 且左区仍保留 ≥160px 宽度时采用 2 列带完整名字，`cardW = 2*cellW + gap(7) + 2*pad(8)`；否则头像-only，可用宽度足够时 `cols=4`、否则 `cols=3`，`cardW = cols*(mini+6) + (cols-1)*7 + 2*pad(8)`（极窄时按可用宽度收缩，右缘保留 4px 安全距离），舞台高度随更高一栏重算；休眠网格 `gapX/gapY = 7`（原 4），mini 头像随 `sidebar.size` 与舞台宽度自适应（小/窄 22、中 26、宽屏/大 28–32），头像-only 仍保留全名 `label`/`help` tooltip；宽屏（舞台 >520）卡片宽约占 28–35%（`round(stageWidth * 0.32)`，左区保留 ≥240），头像-only 列数按可用宽度提升至 5（舞台 ≥700）/6（舞台 ≥1000），活跃大头像分档放大（常规 40–60，舞台 ≥700 上限 72、≥1000 上限 96），`layoutNameGrid` 的 `sizeCap` 跟随请求尺寸而不再硬压回 60；无活跃成员时同样使用整宽 `sleep-rail-card` 弱化卡片（标题在卡片内顶部，网格在卡片内），舞台高度随休眠卡片内容增长（含顶部偏移与底部 8px 留白）；`pile` 主/置顶成员大头像（`fill` 开启且不足 3 时提升睡眠成员补齐）+ 其余最多 5 个重叠堆叠（超出显示「+N」），高度固定可控不溢出；`starters` 中间主成员大头像 + 左右各 1 名首发 + 其余下方替补 name-aware 网格，窄宽度自动缩小头像保证不重叠；`recent` 左侧主成员大头像 + 右侧最近成员（最多 4 人，按最近活动/创建时间排序）+ 其余下方 name-aware 网格；`spotlight` 1 位焦点成员（`working` 优先，其次主成员）居中大头像 + 其余 22px 头像-only 行自动换行（保留全名 tooltip）；`orbit` 主成员居中（主卡片高度含名称/头像上方 words 气泡带，轨道半径按主卡片实际矩形避让）+ 最多 6 人椭圆轨道（头像-only、tooltip 全名、不重叠）+ 超出成员进入下方 name-aware 小网格；`teams` 团队标题行 + 成员 name-aware 网格（单团队场景，名称默认开启，宽屏列数随 `wideGridMaxCols` 增长并适度放大头像）。**进行中头像动作场景库（`memberActions`）**：`face.state === "working"`（`running/waiting`）的成员使用 `Avatar.frame(..., { seed: 0, time: 0, state: "working", age: 0 }, px)` 的 working 姿态静帧（age=0 避免引擎彩带/转身）；头像尺寸 ≥32px 时按角色设置（`resolveMemberAction(role, memberActions)`）在 `art-box` 内叠加动作道具场景（`renderMemberScene(face, size, actionId)`，实现于 `gui/member-scenes.ts`）。动作库：`typing` 桌前打字（迷你桌板 + 闪烁键帽 + 两侧小手）；`review-paper` 审卷打勾（右下小卷子/清单 + 上方微动笔 + 绿色 `check` ✓ 闪烁）；`terminal` 终端敲命令（小终端窗口 + 横条 + `›` 提示符与光标闪烁）；`blueprint` 蓝图搭积木（小图纸网格 + 闪烁积木 + 尺子轻移）；`writing` 翻书写字（`file-document` 小书页 + 笔微动 + 文字行闪烁）；`testing` 跑测试/清单（`checklist` 小清单 + 数个绿色通过点错落闪烁）；`design` 调色盘/小屏幕（`monitor` 小窗口 + 色块闪烁）；`inspect` 放大镜巡查（`magnifying-glass` 小幅滑动 + 闪烁点）；`off` 关闭动作（仅保留 working 姿态静帧，无道具）。`auto` 默认映射：architect→blueprint、backend→terminal、frontend→design、test→testing、review→review-paper、docs→writing、builder→typing；未知角色回退 `typing`。所有道具仅用 `ui.box` / `ui.icon` / `ui.text` / `ui.row` / `ui.col` 等自包含节点叠在 `art-box` 内，底部场景为右下角序号徽标留白，不越出画框、不遮挡名字、序号徽标、需要你标记与新消息角标；`loop` 动画只用 `blink`/`slide` 且仅施加在 in-flow 子节点，绝不施加在 `ui.image` 或带 `pin` 的定位节点上；非 `working` 成员与头像尺寸 <32px 不画任何道具；不引入 JS 定时器或帧循环。**其中 `typing` 场景（桌前打字）**： `Avatar.frame(..., { seed: 0, time: 0, state: "working", age: 0 }, px)` 的 working 姿态静帧（age=0 避免引擎彩带/转身），头像尺寸 ≥32px 时在头像底部叠加迷你桌板 + 闪烁键帽 + 两侧小手（颜色取该成员 `face.color`）；头像本身不再上下位移（无 `art-bob` 包装，working 与 idle 分支结构一致：`ui.image` 直接作为 `art-box` 子节点并 `pin` 在 (3,3)），桌前打字的动效改由 in-flow 键帽/小手的宿主原生 `blink` `loop`（键帽 `blink:<s>:<low>` 错落闪烁、小手 `blink:<s>:<low>` 轻敲）实现；桌板为普通定位节点（无 `loop`），键帽位于已定位的 `keys` 行内、两只小手位于同一已定位的 `hands` 行（`pin { left, right, bottom }` + `justify: "between"`）作为 in-flow 子节点；不对任何带 `pin` 的节点或 `ui.image` 施加 `loop`。桌板/手位于头像画框底部范围内，不遮挡下方名字与右下角序号徽标；头像尺寸 <32px 时只换 working 姿态、不叠桌子；非 working 成员保持 `idle` 静帧。不引入 JS 定时器/帧循环。**0 成员空态**显示居中“✦”+ 标题/说明：`needs.awaitingPlan` 或 `planStatus=awaiting_approval` 时显示“计划待你批准”与 `计划 r<team.revision> · <任务总数> 个任务`；`status/planStatus=planning` 时显示“等待计划 / 团队已创建，成员尚未物化”；团队 `blocked` 时显示“等待成员 / 团队已阻塞，成员尚未物化”；其他情况显示“暂无成员 / 任务派发后显示成员头像”。成员名称在同角色多成员时去掉数字后缀显示纯角色名，右下角保留 1、2… 序号徽标；头像使用 `Avatar.frame` 的静帧 data URL，缺引擎/帧函数时降级为空白占位块。左侧栏不再挂载任何团队区块。
+- **团队审批行与快捷按钮**：团队级提醒位于“需要你”分组顶部（`gui/sidebar.ts` 生成），文案与动作如下：
+  - 待批准计划：“待你批准 · N”（N = 1 + 待确认高风险任务数），按钮「批准计划」「退回修改」；
+  - 每个待确认高风险任务：“高风险任务 #id 待确认”，按钮「批准」；
+  - 待最终验收：“待最终验收 · 1”，按钮「打开看板」；
+  - 团队 `blocked` 且无上述提醒时：“团队已阻塞 · 等待处理”。
+  审批行显示团队标题、主代表头像与状态文字，点击打开团队面板；快捷按钮分别调用 `approvePlan`（携带团队 revision）/`rejectPlan`/`approveTaskGate`，动作完成后强制刷新侧栏摘要；`awaitingPlan` 与 `pendingGates` 同时存在时两者都列出（计划行计数包含门禁数）。
+- **12 种布局与切换位置**：在「设置 → 智能体团队 → 侧栏 → 侧栏布局」切换，顶部 232 宽预览卡使用 9 位布局示意成员与 2 个示例团队实时展示当前布局（静态、无交互）：含 1 位主成员、1 位置顶成员、1 位“需要你”、4 位休眠成员、3 条动态摘要（后端两位演示 1/2 序号徽标），让 12 种布局各自出现标志性结构，并让新消息、填满、名称、需要你位置/尺寸、头像尺寸的切换都能在预览中看出变化。布局 id 固定为 12 种（顺序即设置下拉顺序），旧值 `cards` 自动映射为 `grid`（`grid` 开启名称时按旧 cards 风格渲染）：
+
+| 布局 id | 名称 | 说明 |
+| --- | --- | --- |
+| `chats` | 动态列表 | 真正的行布局：每行 = `words` 模式在行上方（头像上方）显示圆角摘要气泡 + 约 28px 小头像 + 名字（名称恒显，摘要来自成员派生新消息并回退角色/状态；窄列降级角标，`news=off` 隐藏摘要），人多纵向增长。 |
+| `names` | 紧凑列表 | 每行 = 18px 小头像 + 名字，一行一人，纵向增长；名称恒显，摘要退化为角标。 |
+| `status` | 按状态 | 分「进行中」（`working/thinking`）与「最近」两组（需要你成员另组），名称恒显，组标题 + name-aware 网格。 |
+| `awake` | 醒着与睡着 | 活跃成员居左 name-aware 网格，休眠卡片顶部与活跃摘要气泡/活跃 cell 顶部对齐（无休眠时占满整宽）；`fill` 默认开启，活跃不足 3 时按顺序补睡眠成员进左区；休眠成员收进右侧独立弱化卡片 `sleep-rail-card`（`surface-2` + `border-weak` + `radius: 10` + 四周 `8px` 内边距，与左区留 ≥8px，无裸竖线；「休眠 · N」标题仅保留文字、右侧无横线，与网格在卡片内、间距 6–8px；`names` 开启、休眠 ≤6 且左区 ≥160px 时 2 列带完整名字，否则窄屏按可用宽度 4/3 列、宽屏 5/6 列头像-only，卡片宽约占 28–35% 随窗口增长）。 |
+| `pile` | 堆叠 | 主/置顶成员大头像（`fill` 开启且不足 3 时提升睡眠成员）+ 其余重叠堆叠（最多 5 个，超出显示「+N」），高度可控不溢出。 |
+| `starters` | 首发与替补 | 中间主成员大头像、左右各 1 名首发，其余在下方替补 name-aware 网格；窄宽度自动缩小头像。 |
+| `recent` | 最近活跃 | 左侧主成员大头像 + 右侧最近成员（最多 4 人），其余收到下方 name-aware 网格。 |
+| `grid` | 网格 | 所有成员等大（窄屏约 40–48，宽屏放大至 53–60），按名字宽度自适应网格（窄屏 4 列上限，宽屏按可用宽度放宽到 6–8 列并居中），人多自动加行；名称/摘要按设置显示；旧 `cards` 映射为 `grid`，非法设置值回退默认 `awake`。 |
+| `teams` | 团队 | 团队标题行 + 成员 name-aware 网格（单团队场景，名称默认开启）。 |
+| `spotlight` | 聚光灯 | 1 位焦点成员（`working` 优先，其次主成员）居中大头像，其余以 22px 头像-only 行展示并换行（tooltip 全名，words 摘要退化为角标）。 |
+| `orbit` | 轨道 | 主成员居中（卡片含名称/头像上方摘要气泡带时按实际矩形避让），最多 6 人围成椭圆轨道（头像-only、tooltip 全名、不重叠），超出 6 人进入下方小网格。 |
+| `dock` | 停靠栏 | 最小 28px，按列宽自动换行成多行，名称按设置显示或隐藏（不再压扁/重叠）。 |
+
+- **设置页“通用/角色模型/侧栏”**：通过 `/team-settings` 或设置页打开「智能体团队」；顶部页签为「通用」（默认配置 + 沙箱）、「角色模型」（7 个角色模型下拉）、「侧栏」（预览、侧栏设置与 7 个角色头像选择器）。侧栏设置字段与清洗规则：
+
+| 字段 | 默认 | 取值与清洗 |
+| --- | --- | --- |
+| `layout` | `awake` | 12 种布局 id；`trim()` 后 `cards` → `grid`；未知/非字符串回退 `awake`。 |
+| `names` | `{}` | 仅接受普通对象，只保留 12 种合法布局键的布尔值；列表布局（`chats`/`names`/`status`）恒显名称，其余头像布局按布局记忆（默认 `teams/spotlight/orbit` 显示，其余隐藏）。 |
+| `fill` | `{}` | 仅接受普通对象，只保留合法布局键的布尔值；只有 `awake`（默认开）与 `pile`（默认关）有“填满大尺寸位置”开关。 |
+| `needsPlace` | `above` | `above`（布局上方）或 `below`（布局下方）；非法回退 `above`。 |
+| `needsSize` | `small` | `small` 或 `large`；非法回退 `small`。 |
+| `news` | `words` | 团队面板成员头像上的新消息摘要显示方式：`words`（头像上方圆角气泡 10px 单行省略摘要，名称仍在头像下方，窄列或小头像时自动降级为图标角标）、`icon`（仅头像左上角成员头像色 `face.color || "accent"`（缺失回退 accent）圆形 speech-bubble 角标 + tooltip，不同成员颜色不同）、`off`（隐藏）；需要你成员不显示、无摘要省略；非法回退 `words`。 |
+| `size` | `medium` | `small`/`medium`/`large`（头像基准尺寸 32/48/60）；非法回退 `medium`。 |
+
+- **侧栏外观设置页行（填充/新消息）**：设置页「侧栏」页签在预览与布局下拉后按当前布局依次渲染「成员名称」（`team.sidebar.names`，按布局记忆；列表布局恒显）、「填充」（`team.sidebar.fill`，仅 `awake` 默认开/`pile` 默认关显示，开关写回 `sidebar.fill[layout]` 并保留其他布局记忆）、「“需要你”的位置」（`team.sidebar.needsPlace`）、「“需要你”中的成员尺寸」（`team.sidebar.needsSize`）、「新消息」（`team.sidebar.news`，选项 `words`/`icon`/`off` 分别显示“文字摘要/仅图标/隐藏”，写回 `sidebar.news`）与「成员头像尺寸」（`team.sidebar.size`）；其中「成员名称」「填充」「“需要你”的位置/尺寸」「新消息」的描述统一写「团队面板成员头像」（左侧栏团队分区已移除，不再出现「仅左侧栏」文案）：这 5 项全部由团队面板成员头像卡片（`renderMemberAvatarWall`/`computeLayoutGeometry`）消费，同时反映在设置页预览中（成员名称按布局记忆并在列宽不足时隐藏且保留 tooltip）；新消息描述为“成员的最近活动/待办摘要在团队面板成员头像上的显示方式：文字摘要显示在头像上方，窄列或小头像时自动降级为图标角标”。这些行均通过 `onChangeSidebar` 交由 `gui/init.ts` 的 `updateSidebarSetting` 合并并持久化。`gui/sidebar.ts` 的 `SIDEBAR_SETTINGS_ENTRIES` 为上述每项提供搜索入口（含 `team.sidebar.fill` 与 `team.sidebar.news`）。
+
+- **成员头像（`memberAvatars`）与选择器**：按 7 个角色席位统一配置，每项为 `{ avatarId, material, color }`；默认值如下（引擎 `DEFAULT_ROLE_AVATARS` 与 GUI 兜底一致）：
+
+| 角色 | 默认 `avatarId` | `material` | `color` |
+| --- | --- | --- | --- |
+| `architect` | `brain` | `solid` | `#1f7cf2` |
+| `backend` | `bloub:hexagon:neutral` | `flat` | `#14b3a5` |
+| `frontend` | `bloub:squircle:happy` | `flat` | `#8b5cf6` |
+| `test` | `magnifier` | `glass` | `#1fbf68` |
+| `review` | `shield` | `metal` | `#ff6a1a` |
+| `docs` | `book` | `solid` | `#f8a01c` |
+| `builder` | `plush:nexo:own` | `plush` | `#14b3a5` |
+
+  「侧栏」页签为每个角色提供单开手风琴选择器（同一时间只展开一个角色）：顶部切换 Open Bot Avatar 与 Bloub 家族；OBA 家族提供全部 rig 与材质（`flat/solid/glass/metal/plush/sticker/matrix`）；Bloub 家族提供全量形状/表情/毛绒角色与风格（`flat/plush/sticker/matrix`）以及 12 色 `Avatar.PALETTE` 色板。选择新形状/身体时取该头像默认色，切换表情或风格时保留当前色；选择器与侧栏缩略图共用 `normalizeAvatarConfig`：仅兜底缺失/类型错误（非空字符串 `avatarId` 原样保留，缺失/空串回退 `cat`；`material` 非字符串默认 `solid`，字符串经 `Avatar.material` 仅做 `fuzzy`→`plush` 映射，未知字符串原样保留；`color` 不匹配 `^#[0-9a-fA-F]{6}$` 时回退该头像默认色）。持久化设置的合法性由引擎 `sanitizeMemberAvatars` 白名单负责。`memberAvatars` 清洗：只保留 7 个角色键（未知角色丢弃，缺失角色补齐默认）；`avatarId` 需为去空白后非空、长度 ≤64 且不含控制字符的字符串；`material` 必须属于 7 种材质白名单；`color` 必须匹配 `^#[0-9a-fA-F]{6}$`；任一字段非法回退该角色默认值。设置经 `setSettings` 合并清洗并持久化，GUI 侧保存后立即重绘。
+- **成员编号规则**：同一团队内、同一角色按 `members` 原始顺序（排除已退休成员）从 1 递增编号为 `1..N`，不同团队互不影响；仅当该角色成员数 N > 1 时名称显示为“角色名 1 / 角色名 2…”，并在头像右下角显示序号徽标（`roleBadge`）；N = 1 不显示徽标。同一角色的所有成员实例共享该角色配置的头像（材质/颜色/外形），仅靠序号区分。设置页预览通过轮换角色演示多成员徽标。
+- **Toast 行为**：`gui/init.ts` 在 `refreshTeamsDirectory` 中按团队摘要签名做 diff；当某团队新进入 `awaitingPlan` 或出现 `pendingGates` 时，对每个团队的一次状态跃迁只弹 1 条合并 Toast（经 `Toast.Info(title, description)`，宿主无 `Info` 时降级 `Toast.Show({ title, description, variant: "default" })`）：标题为“需要你批准计划”或“需要你确认高风险任务”，正文包含团队名与门禁数量/首个 `#taskID`；计划与门禁同时出现只弹这一条。已提示键存在当前窗口内存 `Set` 中，团队离开待审批/门禁状态后清除，下次重新进入会再次提示；不发送系统通知。待最终验收不走该 Toast。
+- **点击行为**：分区标题（“智能体团队”及运行成员数）、团队审批行点击后只打开右侧「团队」面板（不切换当前消息会话）；**侧栏布局中的**成员头像、列表行、气泡、`teams` 展开后的成员小队点击后，若成员有 `sessionID` 则打开该成员会话，否则打开团队根会话将任务看板固定到该团队（没有会话时回退当前根会话/活动团队）；侧栏头像与设置页预览固定为静帧，不响应指针，无悬停动画。**团队面板“成员头像”卡片为纯展示不可点击**，成员会话跳转通过下方「成员」分区提供。团队面板下方“成员”分区仍保留成员会话跳转。
+- **头像引擎 vendor 与许可**：`gui/vendor/bots-avatar/` 从本地 `rune-bots` 仓库的 `bots/` 逐文件复制而来（Rune Bots 插件），包含 `avatar.js`、`bloub.js`、`bloub_core.js`、`bloub_plush.js`、`bloub_coat_assets.js`、`bloub_plush_assets.js`、`finish.js`、`frame.js`、`motion.js`、`oba_plush.js`、`oba_plush_assets.js`、`oba_rig_*.js`、`oba_rigs.js`、`plush_tint.js`、`ribbons.js`、`sprite.js`、`utf8.js`、`assets/avatars/`、`assets/bloub/` 以及 `package.json`（`{"type":"commonjs"}`，声明 vendored 模块为 CommonJS）；适配层 `gui/avatar-picker.ts`（选择器、缩略图、`normalizeAvatarConfig`、`setAvatarImages`）留在 vendor 外。许可：根 `LICENSE` 为 Bots 的 MIT（Copyright (c) 2026 Anak1n，TWELF Tech and Design）；`THIRD_PARTY_NOTICES.md` 随包携带，内含 Open Bot Avatar v0.5.2（MIT，Dominik Scholz，原文在 `assets/avatars/LICENSE`、归属说明在 `assets/avatars/NOTICE.md`）与 Bloub（MIT，Jérémy Perret 与 MeowSora，原文在 `assets/bloub/LICENSE`、归属说明在 `assets/bloub/NOTICE.md`，其中记录了上游历史与生成文件来源）；这些许可文件须原样保留，不得编辑。更新方式：从 `rune-bots/bots/` 同步上述同名文件与 `assets/avatars`、`assets/bloub`、`LICENSE`、`THIRD_PARTY_NOTICES.md` 到本目录（保留 `package.json`，不修改 `rune-bots` 仓库），然后运行 11.2 的测试与两条构建命令；引擎通过 `Avatar.setImages` 绑定宿主 `Images` 服务（缺失时降级数据 URL）。
 
 ## 9. 持久化、事件日志、Checkpoint 与恢复
 
@@ -580,7 +655,7 @@ RPC 命名空间为 `agent-team`。方法表共 25 个：除 `listTeams`、`getS
 | `team-stream:<encodedTeamID>` | manifest：`manifestVersion: 1`、`teamID`、`incarnation`、`state`（`active`/`appending`/`migrating`/`degraded`/`deleting`/`deleted`）、`lastSeq`、`checkpointSeq`、`lastEventID`/`lastEventHash`、`revisionHighWater`、`projectionHash`（含遥测的精确投影 full hash）、`authoritativeHash`（忽略成员遥测字段的权威哈希，旧 manifest 缺失时匹配回退 `projectionHash`）、`bytesSinceCheckpoint`、`pending`、`diagnostic` 等。删除后保留 `deleted` tombstone。 |
 | `team-event:<encodedTeamID>:<incarnation>:<seq10>` | 不可变完整团队快照事件；seq 以 10 位零填充编号。 |
 | `team-ckpt:<encodedTeamID>:<incarnation>:<seq10>` | 不可变 checkpoint（完整团队快照 + 链哈希/版本等校验信息）。 |
-| `settings` | 单个全局设置对象（不经过日志）；团队模式不写入此键，也不新增或修改任何现有设置字段。 |
+| `settings` | 单个全局设置对象（不经过日志），保存 `defaultTemplate/maxConcurrency/maxRetries/autoDispatch/parallelWrites/sandbox*/roleModels/sidebar/memberAvatars/memberActions` 等设置；团队模式不写入此键。 |
 | `team-mode:<rootSessionID>` | 根会话团队模式的显式记录：`{ version: 1, enabled: boolean, updatedAt }`。无记录视为默认开启；子会话不写自己的记录、继承根会话；仅根会话 `setTeamMode`（引擎 `exclusive` 内）或 session hook 认领草稿时写入。该键不进入团队事件日志/权威哈希，版本不符或字段不合法视为无效并降级默认开启。 |
 | `team-mode-draft:<dirKey>` | 草稿态待生效关闭记录：`{ version: 1, enabled: false, at, token }`。`dirKey` 为规范化绝对目录（`resolve` 去尾斜杠）；`enabled:false` 写入/刷新，重新开启或离开草稿带 token 清除，首个符合条件的根会话在模型请求前认领后删除（仅当 token 未变）；TTL 10 分钟。由 `setDraftTeamMode`（`exclusive` 内）或 session hook 无锁认领读写，不进入团队事件日志。 |
 
@@ -649,6 +724,7 @@ OpenCode 可能按 location 多次装载同一插件，各实例共享同一 `ct
 - **同会话重新激活（`team_add_task`）限制**：`completed` 不再是绝对终态（可被根会话通过 `team_add_task` 重新激活），但 `cancelled` 仍不可复活；重开后只归档当前 `finalReport` 到 `finalReports`（最多 10 份，超出截断最旧），清空当前报告、`approvals.final`、`completedAt`、`metrics.completedAt`、暂停状态，历史任务/证据/verdict/已完成任务的 `done` 状态全部保留，新任务独立派发，不能重开旧 `done` 任务；`rejectFinal` 不归档。没有 GUI/生命周期 RPC 的重开入口，仅模型工具触发；重开仍受当前团队模式约束（若 `completed` 后已显式关闭团队模式，`team_add_task` 会被隐藏/拦截，需先重新开启）。并行重开要求仓库完全干净且仓库根/相对目录未变，会 best-effort 清除本团队旧 worktree 与 `agent-team/<teamID>/` 下全部分支后基于当前 HEAD 重建集成分支/工作树；若清理仍有残留会返回可执行错误，但失败前可能已移除部分旧产物；重开后 `appliedHead` 重置为当前 HEAD，旧已验收改动需已在主工作区/提交中保留，否则不会重新应用。自动派发/依赖/门禁/并发限制照常生效，`autoDispatch=false` 时新任务保持 pending。
 - **串行模式无隔离、退休成员收权边界**：默认 `parallelWrites=false`，成员直接在团队目录（主工作区）写入，无 worktree 隔离、无自动回滚；取消、改派、退回或失败不会撤销已写入文件。当前 permission hook 对串行团队生效（根目录 `team.directory`，`edit` 校验 `writeScopes`），但仍是 best-effort。**旧成员会话创建时获得的静态权限不能由插件动态撤回**；不过活跃（非终态）团队里退休/取消成员或取消任务会被：引擎 interrupt + 退休标记、permission hook 对所有动作直接 deny（`成员已退休或任务已取消，禁止继续操作`）、沙箱 execute.before 对所有工具抛错、引擎身份/阶段校验拒绝提交/审查/消息/`team_exec`。**终态团队**（completed/cancelled）仍按迁移语义跳过 permission hook 与工具 hook（旧会话不保证受限）；串行改派不会清理旧实现者留下的主工作区文件。
 - **生命周期 Phase 1 限制**：不支持重开单个 `done` 任务（reopen；团队级重开由 `team_add_task` 支持，见 4.4）、硬删除单任务、成员自助 claim/release、任务级暂停；`editTask` 仅限尚未派发的 pristine pending 任务；`reassignTask` 不能改派 `done`/`cancelled` 任务，`owner` 改派会清零证据与运行时状态但保留 verdicts/reworkCount/retryCount；并行旧脏工作树必须显式 `discardWip:true` 才会被移除（分支仍保留到终态清理），串行不回滚旧文件；改派等待新会话派发，无单独“取消改派/恢复旧成员”操作；`assignmentHistory`/`editHistory` 各最多 50 条（截断最旧），团队消息 200 条、活动 100 条、leadOutbox 30 条会截断旧记录。
+- **取消 / 重试 / 替代限制**：`cancelTask` 不能取消 `done` 任务且不物理删除任务记录，取消不可逆，无独立审批；`retryTask` 仅接受 `blocked` 任务、`retryCount` 无次数上限且不做自动回滚；`team_add_task` 的 `supersedes` 仅允许替代 `blocked`/`pending`/`rework`，存在已完成下游时拒绝，未完成下游必须由调用方显式全部列入（不静默级联），不物理删除旧任务（保留 `cancelled` 记录、`cancelReason`、`cancelAt`、`supersededBy`）；被替代的并行任务 worktree/分支保留到终态清理，取消/替代不会撤销已写入文件；新任务 `blockedBy` 不得引用被替代任务。
 - **暂停不会中断在途工作**：`pauseTeam` 只阻止新阶段派发，不打断运行中的成员/`team_exec` 命令，也不冻结提交、审查、审批、验收或回写；`dispatchNow` 暂停期间拒绝；暂停中 reconcile 不发送静置提醒/不按静置自动阻塞，长时间无进展需人工恢复或取消。关闭自动派发时仍依赖 `dispatchNow`（且需未暂停），集成提示/负责人提醒不能代替派发。
 - **并行回写早于人工验收**：全部任务解决且有交付物后、人类最终验收前就自动把集成分支回写到主工作区；`rejectFinal` 不回滚主工作区改动。回写不提交、不修改真实 index，主工作区是否提交由用户负责；全部任务被取消时不回写且团队 `blocked`（无交付物），`finalize` 拒绝全取消/引用 cancelled 的验收映射，`retryApply` 同样要求至少一个 `done`。
 - **终态清理与删除的边界**：`cleanupRetained` 与 `deleteTeam` 及生命周期 RPC 仅允许团队根会话；其余既有带 `sessionID` 的 RPC 仍沿用 `findTeamBySession`，不要假定都做根会话校验。只有 `completed`/`cancelled` 团队可清理保留工作区或删除记录，运行中先取消；`cleanupRetained` 仅适用于并行团队。清理只处理团队记录的插件 worktree 路径（含任务/审查/集成、assignmentHistory 旧路径、旧 `retainedWork.worktrees`、成员旧路径）、插件托管团队目录及 `agent-team/<teamID>/` 命名空间分支，不扫描/统计仓库其它手工目录或其它命名空间分支。仅 `session_kept` 且 worktree 实际存在的成员保留对应 worktree 与占用分支；`session_missing`/`session_no_worktree` 不保留资源；按实际残留更新 `retainedWork`，返回 `retained:true` 需处理后重试。`deleteTeam` 以实际残留 worktree/团队分支判断，不再因历史 `session_kept` 字段或不存在旧路径阻塞；删除走日志 tombstone 清理：tombstone 写失败返回错误并保留团队/投影；tombstone 落盘后的清理失败返回 `cleanupPending:true`（视为删除已提交、移出内存、提示后续自动续清），不是失败。删除无归档/回收站、不可恢复，仅删除团队记录与本地 GUI 缓存，不删除 OpenCode 会话。
@@ -661,8 +737,9 @@ OpenCode 可能按 location 多次装载同一插件，各实例共享同一 `ct
 - **证据不独立复验**：证据字段由模型自报，引擎只验证结构、必需类型和退出码；审查者验证依赖模型执行与判断，不能保证命令真实运行或未被伪造。`requiredEvidence` 只是声明式类型覆盖，不是引擎独立测试；`team_exec` 虽返回结构化执行结果，但不强制与证据绑定。
 - **不是完整安全沙箱/防绕过**：shell 检查是 best-effort 文本子串/`..` 约束，脚本、外部工具、其他工具与未登记子代理可能绕过；负责人自身及未登记后代会话不受成员 hook；原生 edit/read 不受 OS 沙箱；忽略的依赖不会出现在 worktree。
 - **模板/风险字段的未用逻辑与审批不一致**：`high-risk` 模板的 `requireGatesForHighRisk` 与团队级 `risk` 不参与门禁判断，实际门禁依据任务级 `risk`/`requiresApproval`。创建/`proposePlan` 时 `risk: "high"` 显式 `requiresApproval: false` 可覆盖自动门禁（`requiresApproval = true || (risk === "high" && requiresApproval !== false)`），但 `editTask` 明确拒绝生效 `risk: "high"` 同时设置 `requiresApproval: false`；编辑把 risk 调高且未显式给 `requiresApproval` 时按“需要审批”处理而非继承旧豁免，两个入口存在行为差异，使用时需注意。
-- **RPC/工具契约宽松**：RPC 输入输出 schema 大多 `additionalProperties: true`，仅少量必填字段声明，主要依赖 engine 内部校验；`team_*` 工具（10 个）通过全局 `ctx.tool.transform` 注册，开启模式时对整个会话（含子会话）可见，关闭模式时由 session hooks 从 `event.tools` 移除并在 `execute.before` 硬拦截，但没有按智能体粒度隐藏，且 hook 注册失败时模型请求中仍会看到工具（引擎仍校验身份/沙箱/模式）。`setDraftTeamMode` 无需 `sessionID`（按目录），其余模式/团队 RPC 按上述根会话语义区分。
+- **RPC/工具契约宽松**：RPC 输入输出 schema 大多 `additionalProperties: true`，仅少量必填字段声明，主要依赖 engine 内部校验；`team_*` 工具（12 个）通过全局 `ctx.tool.transform` 注册，开启模式时对整个会话（含子会话）可见，关闭模式时由 session hooks 从 `event.tools` 移除并在 `execute.before` 硬拦截，但没有按智能体粒度隐藏，且 hook 注册失败时模型请求中仍会看到工具（引擎仍校验身份/沙箱/模式）。`setDraftTeamMode` 无需 `sessionID`（按目录），其余模式/团队 RPC 按上述根会话语义区分。
 - **不 fork 模型上下文**：成员是全新子会话，只接收系统子代理指令 + 任务提示词 + 当前任务/团队上下文，不继承负责人对话历史；负责人与成员需要把必要上下文写进 `brief`、任务 `description` 和验收标准。改派创建全新会话，同样不继承旧会话上下文，只通过任务/历史摘要与消息衔接。
+- **团队侧栏与成员头像限制**：仅当前窗口内 Toast，不做系统通知；左侧栏不挂载任何团队区块（无成员头像、无审批行），彻底消除侧栏频闪；团队面板“成员头像”卡片展示当前有效成员（纯展示不可点击，任务条流光与 working 头像动作场景均使用宿主原生 `ui.shimmer`/`loop` 动画（头像本身不做起伏，`loop` 仅施加在 in-flow 道具子节点上，`ui.image` 与带 `pin` 的定位节点绝不带 `loop`）且无 JS 定时器，会话跳转在下方「成员」分区；已完成但仍是当前实现者/审查者的成员按静态状态显示，其他非任务成员按运行状态保留）；成员头像只能按角色席位统一配置，同角色成员实例共享同一头像与材质/颜色，不能按单个成员自定义；`cancelled` 团队不显示，已退休/已取消成员不显示、不计入同角色编号；`news` 新消息摘要由团队面板头像墙从 `team.messages`、`team.activity` 与任务状态/阶段派生（并非真实未读消息数；需要你成员不显示，无摘要省略；`words` 文字摘要气泡在头像上方（名称下方），在列宽 <72px 或头像 <28px 时自动降级为图标角标）；设置页预览仍用示例文本演示摘要；团队侧栏不提供编辑/改派/取消等任务级操作，完整操作仍在团队面板、任务看板与胶囊中。
 - **并行仓库限制**：要求 Git >= 2.38、干净工作区、非 bare/shallow、团队目录受版本控制、主工作区在分支上、无 submodule/gitlink、无 `.gitmodules`、无自定义 merge/filter 属性、同一仓库同时只有一个活跃并行团队；运行期间主工作区分支/HEAD 变化、未跟踪文件冲突等会导致回写失败并需人工修复后重试。工作树不携带 ignored 文件（依赖需另行准备），沙箱或不沙箱均如此。
 
 ## 11. 开发与测试
@@ -676,25 +753,32 @@ agent-team/
 ├── server.ts            # 服务端入口：重导出 src/index.ts
 ├── rpc.ts               # RPC 入口：重导出 src/rpc.ts
 ├── gui/
-│   ├── init.ts          # GUI：面板、看板、设置页（含沙箱）、composer 工具栏团队开关与草稿机制、胶囊、命令、提及、消息区、暂停/编辑/改派/取消、清理/删除与删除竞态墓碑
+│   ├── init.ts          # GUI：面板（含成员头像卡片接入）、看板、设置页（通用/角色模型/侧栏页签）、审批 Toast、composer 工具栏团队开关与草稿机制、胶囊、命令、提及、消息区、暂停/编辑/改派/取消、清理/删除与删除竞态墓碑
+│   ├── sidebar.ts       # 团队侧栏静态分区（renderTeamSidebar/renderSidebarPreview/设置搜索条目）、团队审批行与团队面板成员头像卡片/头像墙（renderMemberFlowCard/renderMemberAvatarWall，含 name-aware 网格引擎与 12 布局、names/fill/needsPlace/needsSize/news 五项设置、memberNewsText 摘要派生、流光任务条、成员动作场景接入与 awake 左右分栏）
+│   ├── member-scenes.ts # 成员动作场景库：MEMBER_ACTION_IDS/LABELS/DEFAULT_ROLE_ACTIONS、normalizeMemberActions、resolveMemberAction(role, memberActions)、renderMemberScene(face, size, actionId)（typing/review-paper/terminal/blueprint/writing/testing/design/inspect/off）
+│   ├── sidebar-layouts.ts # Bots 风格 12 种布局、需要你分组、头像 tile/徽标与设置页 232 宽预览（LAYOUT_ABOUT/NAMES_DEFAULT/FILLS_DEFAULT 与团队面板同步）
+│   ├── sidebar-settings.ts # 设置页“侧栏”页签：预览、布局/名称/填充/需要你位置尺寸/新消息/尺寸（后五项文案指向团队面板成员头像）、7 个角色头像选择器、「成员动作」分组（7 个角色动作下拉，onChangeMemberAction 写回）
+│   ├── team-sidebar-model.ts # listTeams 摘要 → TeamFace 纯函数模型、状态/需要你/编号与默认值
+│   ├── avatar-picker.ts # vendored OBA/Bloub 引擎适配：选择器、缩略图、normalizeAvatarConfig、setAvatarImages
+│   ├── vendor/bots-avatar/ # 从 rune-bots/bots 复制的头像引擎（MIT；LICENSE、THIRD_PARTY_NOTICES.md、assets 许可随包）
 │   ├── tsconfig.json    # 继承宿主 gui-experimental 的 TS 配置
 │   └── icons/team.svg   # GUI 图标资源
 ├── icons/team.svg       # 包级图标资源
 ├── src/
 │   ├── index.ts         # Plugin.define setup：permission hook、tool execute.before hook（模式硬拦截 + 沙箱）、3 个 session hook、子代理、10 工具、25 RPC、启动引擎
 │   ├── team-mode.ts     # 按根会话团队模式：根解析、team-mode/team-mode-draft 存储与草稿认领、session hook 工具过滤与系统指引、execute.before 模式硬拦截（无锁读取）
-│   ├── engine.ts        # TeamEngine：状态机、校验、派发暂停、生命周期（取消/编辑/改派/退休收权）、team_add_task 同团队重开与 finalReports 归档、消息停止/通知、并行/沙箱调用、日志门面、锁/事件/reconcile
+│   ├── engine.ts        # TeamEngine：状态机、校验、派发暂停、生命周期（取消/编辑/改派/重试/退休收权）、team_add_task 同团队重开、supersedes 原子替代与 finalReports 归档、消息停止/通知、并行/沙箱调用、日志门面、锁/事件/reconcile、settings sanitize（含 sidebar/memberAvatars/memberActions）与 listTeams members/needs 摘要
 │   ├── journal.ts       # TeamJournal：完整快照事件流、manifests（投影精确哈希/权威哈希）、checkpoint、索引检索、pending 恢复、v1 迁移、全保留校验/重建、删除 tombstone/cleanupPending
 │   ├── sandbox.ts       # 沙箱策略与执行：模式解析、读放开权限 allowlist（含 .env allow）、Seatbelt profile 构建、后端探测、runSandboxedCommand、工具 allowlist 与 execute.before hook（退休/取消全工具拒绝）
 │   ├── worktree.ts      # Git 预检、worktree/分支生命周期、路径安全、提交/合并/回写
-│   ├── templates.ts     # ROLES、TEMPLATES、EVIDENCE_KINDS、DEFAULT_SETTINGS（含沙箱默认值）
-│   ├── tools.ts         # TEAM_TOOL_NAMES、10 个模型工具的定义、schema、调用与结果格式化（含 team_exec）
+│   ├── templates.ts     # ROLES、TEMPLATES、EVIDENCE_KINDS、SIDEBAR_LAYOUTS、AVATAR_MATERIALS、DEFAULT_ROLE_AVATARS、DEFAULT_SETTINGS（含沙箱/侧栏/头像默认值）
+│   ├── tools.ts         # TEAM_TOOL_NAMES、12 个模型工具的定义、schema、调用与结果格式化（含 team_exec、team_cancel_task、team_retry_task）
 │   ├── prompts.ts       # 实现者/审查者/负责人提示词、提醒模板、条件沙箱说明
 │   ├── permission.ts    # 团队成员 permission hook（串行/并行、edit/shell/external_directory、沙箱禁用动作、活跃团队退休/取消成员全动作 deny）
 │   └── rpc.ts           # AgentTeamRpc 定义（25 个方法 + changed 事件）
 └── test/
     ├── engine.test.ts            # 计划校验、生命周期基础、串行隔离/并发、门禁、恢复、设置、持久化、终态守卫、通知/消息/清理/删除、工具
-    ├── lifecycle.test.ts         # Phase 1：暂停/恢复 dispatch drain、cancelTask 级联/依赖/交付谓词、editTask、reassignTask owner/reviewer/历史/脏 WIP
+    ├── lifecycle.test.ts         # Phase 1：暂停/恢复 dispatch drain、cancelTask 级联/依赖/交付谓词、editTask、reassignTask owner/reviewer/历史/脏 WIP、supersedes 原子替代与 cancel/retry 工具
     ├── parallel.test.ts          # 并行 worktree 全流程、冲突/回写失败/重试、只读快照、取消保留、cleanupRetained 残留收敛、deleteTeam、改派旧工作树
     ├── security-fixes.test.ts    # QA 安全修复：H1 退休/取消成员权限与消息停止/收件人失效、L4 规划期全取消后 approvePlan 收敛（auto 开/关）、当前实现者消息仍可投递
     ├── permission.test.ts        # 成员权限 hook：并行/串行 edit（含 ask 拒绝）、external_directory、shell、终态跳过、沙箱动作拒绝、活跃团队退休/取消成员全动作拒绝（H1）
@@ -709,7 +793,22 @@ agent-team/
     ├── reopen.test.ts            # 4 个用例：serial awaiting_acceptance/completed 重开归档 finalReports/保留历史、cancelled 终态、parallel 脏工作区拒绝与干净后按当前 HEAD 重建、完整第二轮交付
     ├── qa-team-mode.test.ts      # 20 个 QA 用例：默认开启与显式持久化、子会话继承、异常降级、草稿多窗口 token/时间边界、三 hook 无锁认领、工具过滤/指引分支/硬拦截、setTeamMode 状态守卫与并发、RPC 25 方法
     ├── qa-reopen.test.ts         # 9 个 QA 用例：重开保留 verdict/证据、finalReports 上限 10、rejectFinal 不归档、并发只归档一次、autoDispatch/门禁/依赖/并发、并行脏仓库拒绝与旧 worktree/分支清理及失败报错
-    └── qa-gui-behavior.test.ts   # 5 个 GUI 行为用例：工具栏开关默认开启/compact/子会话隐藏/草稿默认、根切换成功与失败回滚、草稿切换回滚、离开草稿带 token 清除与在途排队、changed reason=team.mode 刷新
+    ├── qa-gui-behavior.test.ts   # 18 个 GUI 行为用例：工具栏开关默认开启/compact/子会话隐藏/草稿默认、根切换成功与失败回滚、草稿切换回滚、离开草稿带 token 清除与在途排队、changed reason=team.mode 刷新
+    ├── sidebar-settings.test.ts  # sidebar/memberAvatars/memberActions 默认值、sanitize 白名单与非法回退、旧设置合并与持久化回读、旧动效与已移除字段残留键静默忽略、listTeams 的 members/needs 摘要（计划/门禁/验收/阻塞/退休/取消门禁）
+    ├── qa-member-scenes.test.ts  # 成员动作库：每个动作节点结构断言（loop 仅 in-flow 且只用 blink/slide、无 pin/image 带 loop）、auto 映射与未知角色回退、off/非 working/<32px 不画道具、设置页 7 行下拉与回调保存、init.ts 接线
+    ├── qa-sidebar.test.ts        # 7 角色头像映射与编号、12 种布局 id、需要你/审批文案与按钮、12 布局渲染、运行中成员侧栏、面板成员头像墙与卡片（空态/自适应高度/任务条/最近动态/步骤轨按状态只显示已到达步骤/需要你状态行/当前有效成员/无 shimmer 降级）、许可文件静态契约、listTeams 摘要集成
+    ├── settings-scroll.test.ts    # 设置页根节点不自带 scrollY/h full、由宿主统一滚动，保留页头/页签/当前页签内容且子树无嵌套滚动
+    ├── sidebar-visual.test.ts    # 预览排版与中文气泡宽度、2 秒时钟不重建头像（防频闪）、静态渲染不含悬停指针覆盖层、填充开关（awake/pile 按布局回写）与新消息选择/搜索入口 GUI 渲染回调、卡片布局排布、流光任务条（活动/非活动/无 shimmer 降级）、working 桌前打字（直接嵌套 `ui.image`、无 `art-bob`、in-flow 键帽/小手 `blink`、不对带 `pin` 节点或 `ui.image` 施加 `loop`）、派发动效徽标（`pin` 容器无 `loop`，`slide` 下移到 in-flow 图标/文字）、小尺寸与徽标避让、awake 左右分栏与休眠弱化卡片（无裸竖线、surface-2/border-weak/radius 10、pad ≥8、休眠卡片 top 与活跃摘要气泡/活跃 cell 顶部对齐、标题无右侧横线、标题与网格在卡片内、间距 6–8px、左区与卡片间距 ≥8、2 列带名字与 3/4 列头像-only 自适应宽度公式、水平居中、活跃 1–4 × 休眠 1–20 矩阵、仅休眠同样使用卡片）、flowStageWidth 无 520 上限与 800/1200 宽屏矩阵（face-wall 宽度 = panelWidth-44、>520，活跃头像放大、卡片占 28–35% 且列数至 5/6、grid 宽屏列数 >4、无重叠溢出）、窄屏 280/320/360/520 保持紧凑、12 布局 × 成员数 1/7/12/20 × 宽度 280/320/360/520 的 name-aware 网格矩阵（单元格/名字不越界不重叠、名字完整或隐藏）、各布局语义断言、团队面板五项设置测试（names 开/关 × 12 布局显隐与尺寸重算、fill awake/pile 提升睡眠成员、needsPlace above/below × needsSize small/large × 多成员换行、news 消息/动态/任务兜底派生与 words/icon/off/窄列降级/需要你隐藏、实际墙需要你成员 waiting 黄色「需要你」/blocked 红色「已阻塞」状态行且位于名称/头像下方不重叠不越界、消息角标与预览角标取成员 face.color 且缺失回退 accent）
+    ├── activity-timeline-redesign.test.ts # 动态时间线排版、点击展开/收起与真实引擎文案回归
+    ├── literal-evidence-command.test.ts # evidence.command 字面可执行校验与 298 条历史证据离线回放
+    ├── qa-board-no-messages.test.ts # 看板移除团队消息且侧边面板保留
+    ├── qa-board-status-filter.test.ts # 看板状态筛选下拉框与按团队记忆
+    ├── qa-board-window.test.ts   # 任务看板迁移到右侧边栏面板与轮询/打开行为
+    ├── qa-members-stats.test.ts  # 成员分区折叠、分组进度条与打开子会话
+    ├── qa-messages-activity-redesign.test.ts # 团队消息紧凑卡片与最近动态时间线（按任务分组 + 可折叠组头、组头字段与折叠状态、24 条上限、去掉行尾任务徽标、活动行 px:5 与组头 12px 箭头中心 11px 对齐、最近动态间距（组头 py:4、组内容 pt:4、行容器无纵向 padding、内容列 activity-content pt/pb:4、内容 gap:4、分割线 my:8，折叠/展开正确）、静态竖线连续（gutter 满高连接圆点）、运行中分组门控（任务 in_progress/review/rework，团队组待审批计划或待确认门禁）、每运行中展开且 ≥2 条动态的分组仅一条组级 pin 轨道与向下连续 slide 流光（轨道顶/底对齐首/末圆点中心 top:10、bottom:末行估算高-6，唯一 in-flow ui.col 流光容器承载唯一正 dy、内部三层同色 #86efac 柔光——拖尾 opacity 0.18、中层 0.42、底部亮核 opacity 1 + radius 1，总高 40px，时长 clamp(dy/30,3,12) 秒变慢、按含内容列 padding 的 activityFlowDistance 估算并随展开/收起自适应，clip 不溢出、无行级 flow、不跨组，折叠/单条/非运行分组无流光）、最靠上可见运行中组首行 blink 与折叠后顺延、全树无 pin/image loop 与非运行 loop）
+    ├── qa-ui-fixes.test.ts       # 任务卡片操作、折叠分区、草稿/根开关即时刷新等 UI 修复
+    ├── qa-ui-tasks-fold.test.ts  # 任务分区折叠、打开看板与改派角色自定义对话框
+    └── reassign-dialog.test.ts   # 改派角色对话框行为
 ```
 
 ### 11.2 测试与构建
@@ -722,19 +821,20 @@ bun build server.ts --target=bun --outfile=/private/var/folders/9w/632cf9fn21z70
 bun build gui/init.ts --target=browser --outfile=/private/var/folders/9w/632cf9fn21z70y10s2hwl45w0000gn/T/opencode/agent-team-gui.js --external @opencode/plugin --external @opencode/ui
 ```
 
-- `bun test` 使用 Bun 内置测试运行器。当前基线为 **255 项通过、0 失败**（17 个测试文件、3839 个 expect；较原 203 项/12 个文件新增 52 个用例与 5 个测试文件：`team-mode.test.ts` 14、`reopen.test.ts` 4、`qa-team-mode.test.ts` 20、`qa-reopen.test.ts` 9、`qa-gui-behavior.test.ts` 5；`journal.test.ts` 49 个用例、`journal-integration.test.ts` 12 个用例，`security-fixes.test.ts` 含阻塞消息等回归用例）；数量会随开发变化，以实际输出为准。
+- `bun test` 使用 Bun 内置测试运行器。当前基线为 **453 项通过、0 失败**（144342 个 expect）（32 个测试文件；侧栏与成员头像相关测试集中在 `sidebar-settings.test.ts`、`qa-sidebar.test.ts`、`sidebar-visual.test.ts`、`qa-member-scenes.test.ts`、`settings-scroll.test.ts`，其余既有测试文件包含 `team-mode.test.ts` 14、`reopen.test.ts` 4、`qa-team-mode.test.ts` 20、`qa-reopen.test.ts` 9、`qa-gui-behavior.test.ts` 18、`journal.test.ts` 49、`journal-integration.test.ts` 12 等）；数量会随开发变化，以实际输出为准。首次运行前需在插件目录安装依赖（`bun install`，仅生成被忽略的 `node_modules/`）。
 - 并行写入与重开测试会创建临时 Git 仓库/工作树并调用本机 `git`，需要本机 `git >= 2.38`。真实沙箱测试（`sandbox.test.ts`、`sandbox-integration.test.ts` 中依赖 `/usr/bin/sandbox-exec` 的集成用例）在非 macOS 或无可用 `sandbox-exec` 的平台上通过 `test.skip` 跳过（真实集成测试门槛为 darwin + 可执行 sandbox-exec），其余策略/单元测试仍运行。
-- `bun build server.ts --target=bun ...` 用于验证服务端入口可打包；`bun build gui/init.ts --target=browser ... --external @opencode/plugin --external @opencode/ui` 用于验证 GUI 入口可打包（两者均输出到系统临时目录，不产出仓库内的构建文件）。
+- `bun build server.ts --target=bun ...` 用于验证服务端入口可打包；`bun build gui/init.ts --target=browser ... --external @opencode/plugin --external @opencode/ui` 用于验证 GUI 入口可打包（两者均输出到系统临时目录，不产出仓库内的构建文件）。本次实测打包结果：服务端入口 `1.50 MB`（322 modules），GUI 入口 `2.60 MB`（46 modules）。
 - 仓库没有配置额外的 lint、格式化或类型检查脚本。
 
 ### 11.3 代码风格与修改约定
 
 - TypeScript ESM，导入显式带 `.ts` 扩展；2 空格缩进、双引号、无分号，常见无分号写法与 `for`/`if` 单行体。
+- `gui/vendor/bots-avatar/` 是从 `rune-bots` 复制的第三方 MIT 头像引擎（CommonJS），保持原样同步，不按本项目风格重写；其中的 `LICENSE`、`THIRD_PARTY_NOTICES.md`、`assets/avatars/LICENSE`、`assets/bloub/LICENSE` 及 NOTICE 文件不得修改。
 - 运行时校验以 `src/engine.ts`、`src/sandbox.ts` 与 `src/journal.ts` 为准；工具 JSON Schema 只是模型侧契约，修改字段/状态时需同步 engine 校验、工具描述、提示词、GUI 显示与测试。
 - 日志模块 `TeamJournal` 不自带锁，所有写/迁移/重建/删除调用必须在引擎 `exclusive` 锁内；新持久化字段须纳入 `sanitizeTeamSnapshot` 与相关 schema/校验，保持 `authoritativeHash`（忽略成员遥测）与 `projectionHash`（精确）口径正确；改变字段是否属于遥测需同步 `stripTelemetryForHash`/`hashTeamAuthoritative`、verify/rebuild/load 与测试，避免写入只在内存或误判投影不匹配。
 - 消息/权限/沙箱相关修改需保持：退休/取消状态（退休/取消成员或取消任务）在活跃团队被 permission hook 全动作拒绝且 execute.before 对所有工具抛错、收件人有效性在发送/重试前校验并写 `stoppedAt/stoppedReason`；沙箱读策略为放开（显式允许 `.env`，不请求审批/不假装保密），仅限制写入与网络；`narrow` 仅并行团队允许（`createTeam` 拒绝串行/非并行 + 启用沙箱 + narrow）；默认值保持 `off`/`deny`/`off`，fail-closed；权限/工具 hook 不可用时绝不裸跑。
-- 插件文案、活动记录、错误信息均为中文；修改状态机时同时更新 `prompts.ts` 中的角色指示与 `gui/init.ts` 的状态/图标/控制入口。
-- 维护 `src/team-mode.ts` 时保持 **session hook 路径无锁**：只读 `ctx.session.get`/`ctx.storage.get`，不得调用 `engine.exclusive`/`snapshot`/`getStatus`；`TEAM_TOOL_NAMES` 与 `src/tools.ts` 的 10 个工具保持同步，新增/改名团队工具需同时更新模式过滤、execute.before 硬拦截、`createTeam` 二次校验、RPC/文档与测试。团队模式记录与草稿键不属于团队事件日志/`settings`，不改动现有设置字段；调整草稿 token/TTL 或 `team_add_task` 重开流程（含并行工作树/分支清理）时同步补充 `team-mode`/`reopen`/`qa-*`/GUI 行为测试。
+- 插件文案、活动记录、错误信息均为中文；修改状态机时同时更新 `prompts.ts` 中的角色指示与 `gui/init.ts` 的状态/图标/控制入口。`gui/sidebar.ts` 的成员头像卡片与头像墙保持纯展示不可点击（`renderMemberFlowCard`/`renderMemberAvatarWall` 导出名保持不变）：任务条流光用宿主原生 `ui.shimmer`（缺失时降级 `ui.text`），working 头像动作场景（`gui/member-scenes.ts`）用宿主原生 `loop` 动画（仅 in-flow 道具子节点使用 `blink`/`slide`，不对带 `pin` 的定位节点或 `ui.image` 施加 `loop`；派发送达徽标的 `slide` 同样只施加在 in-flow 信封图标/文字上，带 `pin` 的容器保持静态），不引入 JS 定时器、轮询重绘或后台帧循环。团队面板成员头像墙必须继续消费 `sidebar.names`（非列表布局，列表恒显）、`sidebar.fill`（awake/pile）、`sidebar.needsPlace`、`sidebar.needsSize` 与 `sidebar.news` 五项设置，并透传 `memberActions`（`renderMemberFlowCard`/`renderMemberAvatarWall` 与设置页预览/接入层 `renderMemberAvatarsSection` 均已接线，缺失时全部走 `auto` 默认映射）；修改布局、动作库或设置文案时同步 `LAYOUT_ABOUT`/`NAMES_DEFAULT`/`MEMBER_ACTION_LABELS` 注释、设置页描述与测试。
+- 维护 `src/team-mode.ts` 时保持 **session hook 路径无锁**：只读 `ctx.session.get`/`ctx.storage.get`，不得调用 `engine.exclusive`/`snapshot`/`getStatus`；`TEAM_TOOL_NAMES` 与 `src/tools.ts` 的 12 个工具保持同步，新增/改名团队工具需同时更新模式过滤、execute.before 硬拦截、`createTeam` 二次校验、RPC/文档与测试。团队模式记录与草稿键不属于团队事件日志或 `settings`，也不改动 `settings` 中已有的 `sidebar`/`memberAvatars` 等设置字段；调整草稿 token/TTL 或 `team_add_task` 重开流程（含并行工作树/分支清理）时同步补充 `team-mode`/`reopen`/`qa-*`/GUI 行为测试。
 
 ### 11.4 重载与多 location 加载注意事项
 

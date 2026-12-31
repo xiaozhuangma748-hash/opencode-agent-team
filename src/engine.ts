@@ -1,7 +1,15 @@
 import {
+  AVATAR_MATERIALS,
+  DEFAULT_ROLE_AVATARS,
   DEFAULT_SETTINGS,
+  MEMBER_ACTION_CHOICES,
   EVIDENCE_KINDS,
   ROLES,
+  SIDEBAR_LAYOUTS,
+  SIDEBAR_NEEDS_PLACES,
+  SIDEBAR_NEEDS_SIZES,
+  SIDEBAR_NEWS_MODES,
+  SIDEBAR_SIZES,
   TEMPLATES,
   roleOf,
   templateOf,
@@ -876,6 +884,7 @@ function createTask(draft) {
     editHistory: [],
     cancelReason: undefined,
     cancelAt: undefined,
+    supersededBy: undefined,
     revision: 1,
   }
 }
@@ -898,12 +907,67 @@ function memberTokens(member) {
   return Math.max(0, Number(member.tokens) || 0)
 }
 
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value)
+}
+
+function sanitizeLayoutFlags(input) {
+  const out = {}
+  if (!isPlainObject(input)) return out
+  for (const layout of SIDEBAR_LAYOUTS) {
+    if (typeof input[layout] === "boolean") out[layout] = input[layout]
+  }
+  return out
+}
+
+function sanitizeSidebarSettings(input) {
+  const raw = isPlainObject(input) ? input : {}
+  const defaults = DEFAULT_SETTINGS.sidebar
+  const savedLayout = typeof raw.layout === "string" ? raw.layout.trim() : ""
+  const mappedLayout = savedLayout === "cards" ? "grid" : savedLayout
+  return {
+    layout: SIDEBAR_LAYOUTS.includes(mappedLayout) ? mappedLayout : defaults.layout,
+    names: sanitizeLayoutFlags(raw.names),
+    fill: sanitizeLayoutFlags(raw.fill),
+    needsPlace: SIDEBAR_NEEDS_PLACES.includes(raw.needsPlace) ? raw.needsPlace : defaults.needsPlace,
+    needsSize: SIDEBAR_NEEDS_SIZES.includes(raw.needsSize) ? raw.needsSize : defaults.needsSize,
+    news: SIDEBAR_NEWS_MODES.includes(raw.news) ? raw.news : defaults.news,
+    size: SIDEBAR_SIZES.includes(raw.size) ? raw.size : defaults.size,
+  }
+}
+
+function sanitizeMemberActions(input) {
+  const raw = isPlainObject(input) ? input : {}
+  const out = {}
+  for (const role of Object.keys(ROLES)) {
+    const value = raw[role]
+    out[role] = typeof value === "string" && MEMBER_ACTION_CHOICES.includes(value) ? value : "auto"
+  }
+  return out
+}
+
+function sanitizeMemberAvatars(input) {
+  const raw = isPlainObject(input) ? input : {}
+  const out = {}
+  for (const role of Object.keys(ROLES)) {
+    const fallback = DEFAULT_ROLE_AVATARS[role]
+    const item = isPlainObject(raw[role]) ? raw[role] : {}
+    const rawAvatar = typeof item.avatarId === "string" ? item.avatarId.trim() : ""
+    const avatarId =
+      rawAvatar && rawAvatar.length <= 64 && !/[\u0000-\u001f\u007f]/.test(rawAvatar) ? rawAvatar : fallback.avatarId
+    const material = typeof item.material === "string" && AVATAR_MATERIALS.includes(item.material) ? item.material : fallback.material
+    const color = typeof item.color === "string" && /^#[0-9a-fA-F]{6}$/.test(item.color) ? item.color : fallback.color
+    out[role] = { avatarId, material, color }
+  }
+  return out
+}
+
 export class TeamEngine {
   constructor(ctx, options = {}) {
     this.ctx = ctx
     this.options = options
     this.teams = new Map()
-    this.settings = { ...DEFAULT_SETTINGS, roleModels: {} }
+    this.settings = this.sanitizeSettings(DEFAULT_SETTINGS)
     this.chain = Promise.resolve()
     this.disposed = false
     this.abort = new AbortController()
@@ -1477,7 +1541,7 @@ export class TeamEngine {
     if (stored && typeof stored === "object") {
       this.settings = this.sanitizeSettings({ ...DEFAULT_SETTINGS, ...stored, roleModels: stored.roleModels || {} })
     } else {
-      this.settings = { ...DEFAULT_SETTINGS, roleModels: {} }
+      this.settings = this.sanitizeSettings(DEFAULT_SETTINGS)
     }
 
     const loaded = await this.journal.loadTeams()
@@ -1576,22 +1640,26 @@ export class TeamEngine {
   }
 
   sanitizeSettings(input) {
-    const sandbox = sanitizeSandboxSettings(input)
+    const source = isPlainObject(input) ? input : {}
+    const sandbox = sanitizeSandboxSettings(source)
     const out = {
-      defaultTemplate: TEMPLATES[input.defaultTemplate] ? input.defaultTemplate : DEFAULT_SETTINGS.defaultTemplate,
-      maxConcurrency: Math.max(1, Math.min(8, Number.isInteger(input.maxConcurrency) ? input.maxConcurrency : DEFAULT_SETTINGS.maxConcurrency)),
-      maxRetries: Math.max(0, Math.min(5, Number.isInteger(input.maxRetries) ? input.maxRetries : DEFAULT_SETTINGS.maxRetries)),
-      autoDispatch: input.autoDispatch !== false,
-      parallelWrites: input.parallelWrites === true,
+      defaultTemplate: TEMPLATES[source.defaultTemplate] ? source.defaultTemplate : DEFAULT_SETTINGS.defaultTemplate,
+      maxConcurrency: Math.max(1, Math.min(8, Number.isInteger(source.maxConcurrency) ? source.maxConcurrency : DEFAULT_SETTINGS.maxConcurrency)),
+      maxRetries: Math.max(0, Math.min(5, Number.isInteger(source.maxRetries) ? source.maxRetries : DEFAULT_SETTINGS.maxRetries)),
+      autoDispatch: source.autoDispatch !== false,
+      parallelWrites: source.parallelWrites === true,
       sandboxMode: sandbox.sandboxMode,
       sandboxNetwork: sandbox.sandboxNetwork,
       sandboxGitWrites: sandbox.sandboxGitWrites,
       roleModels: {},
+      sidebar: sanitizeSidebarSettings(source.sidebar),
+      memberAvatars: sanitizeMemberAvatars(source.memberAvatars),
+      memberActions: sanitizeMemberActions(source.memberActions),
     }
-    if (input.roleModels && typeof input.roleModels === "object") {
+    if (isPlainObject(source.roleModels)) {
       for (const role of Object.keys(ROLES)) {
-        const model = input.roleModels[role]
-        if (!model || typeof model !== "object") continue
+        const model = source.roleModels[role]
+        if (!isPlainObject(model)) continue
         const providerID = trimText(model.providerID, 120)
         const id = trimText(model.id, 160)
         if (!providerID || !id) continue
@@ -1631,6 +1699,10 @@ export class TeamEngine {
       role: activity.role,
       sessionID: activity.sessionID,
       tone: activity.tone,
+      fromRole: activity.fromRole,
+      toRole: activity.toRole,
+      toSessionID: activity.toSessionID,
+      toTaskID: activity.toTaskID,
     })
     if (team.activity.length > MAX_ACTIVITY) team.activity.splice(0, team.activity.length - MAX_ACTIVITY)
   }
@@ -1644,16 +1716,48 @@ export class TeamEngine {
   async commit(team, reason, activity) {
     this.touch(team, reason, activity)
     await this.saveTeam(team, { reason })
-    await this.emit(team, reason)
+    await this.emit(team, reason, activity)
   }
 
-  async emit(team, reason) {
+  async emit(team, reason, detail) {
     try {
-      await this.emitChanged({
+      const payload = {
         rootSessionID: team.id,
         revision: team.revision,
         reason: reason || "changed",
-      })
+      }
+      if (detail && detail.type) {
+        // 供 GUI 触发成员头像流转（派发/提交/返工/通过）：只带成员/任务标识，不含大字段。
+        const detailTask = detail.taskID && Array.isArray(team.tasks)
+          ? team.tasks.find((item) => item && item.id === detail.taskID)
+          : null
+        const authorMemberID = detail.authorMemberID || detailTask?.authorMemberID || null
+        const reviewerMemberID = detail.reviewerMemberID || detailTask?.reviewerMemberID || null
+        const reviewerRole = detail.reviewerRole || detailTask?.reviewerRole || null
+        const reworkCount = detail.reworkCount ?? detailTask?.reworkCount
+        const evidenceCount = Array.isArray(detail.evidence)
+          ? detail.evidence.length
+          : typeof detail.evidenceCount === "number"
+            ? detail.evidenceCount
+            : null
+        payload.detail = {
+          type: detail.type,
+          taskID: detail.taskID,
+          role: detail.role,
+          sessionID: detail.sessionID,
+          fromRole: detail.fromRole,
+          toRole: detail.toRole,
+          toSessionID: detail.toSessionID,
+          toTaskID: detail.toTaskID,
+          ...(detail.fromSessionID ? { fromSessionID: detail.fromSessionID } : {}),
+          ...(authorMemberID ? { authorMemberID } : {}),
+          ...(reviewerMemberID ? { reviewerMemberID } : {}),
+          ...(reviewerRole ? { reviewerRole } : {}),
+          ...(evidenceCount !== null ? { evidenceCount } : {}),
+          ...(typeof reworkCount === "number" ? { reworkCount } : {}),
+        }
+      }
+      await this.emitChanged(payload)
     } catch (error) {
       this.warn("emit changed failed", error?.message || error)
     }
@@ -2081,8 +2185,56 @@ export class TeamEngine {
         throw new Error("主工作区回写尚未成功，请先处理回写失败并重试回写后再追加任务")
       }
       const template = templateOf(team.template)
-      const drafts = validateTaskGraph([input.task || input], template, { ...this.settings, maxRetries: team.maxRetries }, team.tasks)
-      const task = this.normalizeScopesForTeam(team, createTask(drafts[0]))
+      const options = input && typeof input === "object" ? input : {}
+      const rawTask = options.task && typeof options.task === "object" ? options.task : options
+      if (options.supersedes !== undefined && !Array.isArray(options.supersedes)) {
+        throw new Error("supersedes 必须是任务 ID 数组")
+      }
+      const supersedes = uniqueStrings(options.supersedes, 32, 40)
+      const drafts = validateTaskGraph([rawTask], template, { ...this.settings, maxRetries: team.maxRetries }, team.tasks)
+      const draft = drafts[0]
+      const supersededTasks = []
+      if (supersedes.length) {
+        for (const id of supersedes) {
+          if (id === draft.id) throw new Error(`supersedes 不能包含本次新增任务自身「${id}」`)
+          const existing = team.tasks.find((item) => item.id === id)
+          if (!existing) throw new Error(`supersedes 引用了不存在的任务「${id}」`)
+          if (!["blocked", "pending", "rework"].includes(existing.status)) {
+            throw new Error(`任务 ${id} 状态为 ${existing.status}，不能替代（仅允许替代 blocked/pending/rework 任务）`)
+          }
+          supersededTasks.push(existing)
+        }
+        const supersededSet = new Set(supersedes)
+        const badDeps = (draft.blockedBy || []).filter((dep) => supersededSet.has(dep))
+        if (badDeps.length) {
+          throw new Error(`新任务 ${draft.id} 的 blockedBy 不能引用被替代的任务（${badDeps.join("、")}）`)
+        }
+        const descendants = []
+        const seen = new Set(supersedes)
+        const queue = [...supersedes]
+        while (queue.length) {
+          const current = queue.shift()
+          for (const candidate of team.tasks) {
+            if (seen.has(candidate.id)) continue
+            if ((candidate.blockedBy || []).includes(current)) {
+              seen.add(candidate.id)
+              descendants.push(candidate)
+              queue.push(candidate.id)
+            }
+          }
+        }
+        const doneDownstream = descendants.filter((item) => item.status === "done")
+        if (doneDownstream.length) {
+          throw new Error(`被替代任务存在已完成的下游任务（${doneDownstream.map((item) => item.id).join("、")}），不能替代`)
+        }
+        const missingDownstream = descendants.filter((item) => item.status !== "cancelled")
+        if (missingDownstream.length) {
+          throw new Error(
+            `被替代任务存在未列入 supersedes 的下游任务（${missingDownstream.map((item) => item.id).join("、")}）；请将这些下游任务一并列入 supersedes`,
+          )
+        }
+      }
+      const task = this.normalizeScopesForTeam(team, createTask(draft))
       if (reopening) {
         if (this.isParallel(team)) {
           const info = await this.validateParallelRepo(team.directory, team.id)
@@ -2111,14 +2263,54 @@ export class TeamEngine {
         this.prepareTeamReopen(team)
       }
       team.tasks.push(task)
+      const supersededIDs = []
+      if (supersededTasks.length) {
+        const reasonText = `被新任务 ${task.id} 替代`
+        for (const current of supersededTasks) {
+          await this.retireSeat(team, current, "owner", reasonText, false)
+          await this.retireSeat(team, current, "reviewer", reasonText, false)
+          if (this.isParallel(team) && current.reviewWorktreePath) {
+            await this.cleanupReviewWorktree(team, current)
+          }
+          current.status = "cancelled"
+          current.cancelReason = reasonText
+          current.cancelAt = now()
+          current.supersededBy = task.id
+          current.mergeConflict = undefined
+          this.clearTaskBlockedFields(current)
+          supersededIDs.push(current.id)
+          this.bumpTask(team, current)
+        }
+      }
       team.metrics.tasksTotal = team.tasks.length
       team.status = "active"
       if (this.isParallel(team)) team.integrationState = "pending"
       this.bumpTask(team, task)
-      await this.commit(team, "task.added", { type: "task.added", taskID: task.id, role: task.role, text: `追加任务 ${task.id}：${task.title}${reopening ? "（复用同一团队重新激活）" : ""}` })
+      if (supersededIDs.length) {
+        this.addActivity(team, {
+          type: "task.cancelled",
+          tone: "warning",
+          taskID: task.id,
+          text: `被新任务 ${task.id} 替代并取消任务 ${supersededIDs.join("、")}`,
+        })
+      }
+      await this.commit(team, "task.added", {
+        type: "task.added",
+        taskID: task.id,
+        role: task.role,
+        text: `追加任务 ${task.id}：${task.title}${reopening ? "（复用同一团队重新激活）" : ""}${supersededIDs.length ? `（替代并取消任务 ${supersededIDs.join("、")}）` : ""}`,
+      })
       if (this.settings.autoDispatch) await this.dispatch(team)
       else await this.afterAllDone(team)
-      return { ok: true, team: this.publicTeam(team), reopened: reopening, message: `任务 ${task.id} 已追加并等待派发。` }
+      return {
+        ok: true,
+        team: this.publicTeam(team),
+        reopened: reopening,
+        supersededTaskIDs: supersededIDs,
+        message: supersededIDs.length
+          ? `任务 ${task.id} 已追加并替代取消任务 ${supersededIDs.join("、")}，等待派发。`
+          : `任务 ${task.id} 已追加并等待派发。`,
+      }
     })
   }
 
@@ -2510,8 +2702,9 @@ export class TeamEngine {
 
   async retryTask(sessionID, taskID) {
     return this.exclusive(async () => {
-      const team = this.findTeamBySession(sessionID)
-      if (!team) return { ok: false, error: "当前会话没有团队" }
+      const found = this.rootTeam(sessionID)
+      if (!found.team) return { ok: false, error: found.error }
+      const team = found.team
       if (team.status === "cancelled" || team.status === "completed") return { ok: false, error: "团队已结束" }
       const task = team.tasks.find((item) => item.id === taskID)
       if (!task) return { ok: false, error: `未找到任务 ${taskID}` }
@@ -3509,6 +3702,37 @@ export class TeamEngine {
     return this.exclusive(async () => {
       const list = []
       for (const team of this.teams.values()) {
+        const terminal = team.status === "completed" || team.status === "cancelled"
+        const tasks = Array.isArray(team.tasks) ? team.tasks : []
+        const members = (Array.isArray(team.members) ? team.members : []).map((member) => {
+          const entry = {
+            id: member.id,
+            role: member.role,
+            phase: member.phase,
+            status: member.status,
+            taskID: member.taskID,
+            sessionID: member.sessionID,
+            createdAt: member.createdAt,
+          }
+          if (member.retiredAt !== undefined) entry.retiredAt = member.retiredAt
+          if (member.retiredReason !== undefined) entry.retiredReason = member.retiredReason
+          if (member.retiredSeat !== undefined) entry.retiredSeat = member.retiredSeat
+          return entry
+        })
+        const pendingGates = tasks
+          .filter(
+            (task) =>
+              task &&
+              task.requiresApproval &&
+              !task.gateApproved &&
+              task.status !== "done" &&
+              task.status !== "cancelled",
+          )
+          .map((task) => {
+            const gate = { taskID: task.id, title: task.title }
+            if (task.role) gate.role = task.role
+            return gate
+          })
         list.push({
           id: team.id,
           rootSessionID: team.rootSessionID,
@@ -3521,6 +3745,14 @@ export class TeamEngine {
           tasksTotal: team.tasks.length,
           tasksDone: team.tasks.filter((t) => t.status === "done").length,
           running: team.members.filter((m) => m.status === "running" || m.status === "waiting").length,
+          members,
+          needs: {
+            awaitingPlan: !terminal && team.planStatus === "awaiting_approval",
+            pendingGates,
+            awaitingAcceptance: team.status === "awaiting_acceptance",
+            blocked: !terminal && (team.status === "blocked" || tasks.some((task) => task?.status === "blocked")),
+            dispatchPaused: team.dispatchPaused === true && !terminal,
+          },
         })
       }
       list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
@@ -3666,6 +3898,10 @@ export class TeamEngine {
         taskID: message.toTaskID || message.fromTaskID,
         role: message.fromRole,
         sessionID,
+        fromRole: message.fromRole,
+        toRole: message.toRole,
+        toSessionID: message.toSessionID,
+        toTaskID: message.toTaskID,
         text: `${fromLabel} → ${toLabel}：${message.text.slice(0, 80)}`,
       })
       const delivered = await this.safePrompt(message.toSessionID, messagePromptText(team, message))

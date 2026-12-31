@@ -192,11 +192,13 @@ describe("sandbox settings and modes", () => {
 })
 
 describe("sandbox tool permissions and allowlist", () => {
-  test("SANDBOX_TEAM_TOOL_NAMES contains all 10 team tools including team_exec", () => {
+  test("SANDBOX_TEAM_TOOL_NAMES contains all 12 team tools including team_exec", () => {
     expect(SANDBOX_TEAM_TOOL_NAMES).toEqual([
       "team_create",
       "team_propose_plan",
       "team_add_task",
+      "team_cancel_task",
+      "team_retry_task",
       "team_finalize",
       "team_status",
       "team_message",

@@ -117,6 +117,75 @@ export const EVIDENCE_KINDS = [
   "note",
 ]
 
+export const SIDEBAR_LAYOUTS = [
+  "chats",
+  "names",
+  "status",
+  "awake",
+  "pile",
+  "starters",
+  "recent",
+  "grid",
+  "teams",
+  "spotlight",
+  "orbit",
+  "dock",
+]
+
+export const SIDEBAR_NEEDS_PLACES = ["above", "below"]
+export const SIDEBAR_NEEDS_SIZES = ["small", "large"]
+export const SIDEBAR_NEWS_MODES = ["words", "icon", "off"]
+export const SIDEBAR_SIZES = ["small", "medium", "large"]
+
+// Open Bot Avatar 材质（flat/solid/glass/metal/plush）与 Bloub 风格（flat/plush/sticker/matrix）的并集。
+export const AVATAR_MATERIALS = ["flat", "solid", "glass", "metal", "plush", "sticker", "matrix"]
+
+// 7 个角色席位的默认头像：OBA 与 Bloub 混搭，颜色契合 ROLES 的 avatar-* 配色。
+export const DEFAULT_ROLE_AVATARS = {
+  architect: { avatarId: "brain", material: "solid", color: "#1f7cf2" },
+  backend: { avatarId: "bloub:hexagon:neutral", material: "flat", color: "#14b3a5" },
+  frontend: { avatarId: "bloub:squircle:happy", material: "flat", color: "#8b5cf6" },
+  test: { avatarId: "magnifier", material: "glass", color: "#1fbf68" },
+  review: { avatarId: "shield", material: "metal", color: "#ff6a1a" },
+  docs: { avatarId: "book", material: "solid", color: "#f8a01c" },
+  builder: { avatarId: "plush:nexo:own", material: "plush", color: "#14b3a5" },
+}
+
+// 成员动作场景：7 个角色可选的动作；auto 按角色默认映射，off 关闭道具。
+export const MEMBER_ACTION_IDS = [
+  "typing",
+  "review-paper",
+  "terminal",
+  "blueprint",
+  "writing",
+  "testing",
+  "design",
+  "inspect",
+  "off",
+]
+
+export const MEMBER_ACTION_CHOICES = ["auto", ...MEMBER_ACTION_IDS]
+
+export const DEFAULT_MEMBER_ACTIONS = {
+  architect: "auto",
+  backend: "auto",
+  frontend: "auto",
+  test: "auto",
+  review: "auto",
+  docs: "auto",
+  builder: "auto",
+}
+
+export const DEFAULT_SIDEBAR_SETTINGS = {
+  layout: "awake",
+  names: {},
+  fill: {},
+  needsPlace: "above",
+  needsSize: "small",
+  news: "words",
+  size: "medium",
+}
+
 export const DEFAULT_SETTINGS = {
   defaultTemplate: "standard",
   maxConcurrency: 4,
@@ -127,6 +196,25 @@ export const DEFAULT_SETTINGS = {
   sandboxNetwork: DEFAULT_SANDBOX_NETWORK,
   sandboxGitWrites: DEFAULT_SANDBOX_GIT_WRITES,
   roleModels: {},
+  sidebar: {
+    layout: "awake",
+    names: {},
+    fill: {},
+    needsPlace: "above",
+    needsSize: "small",
+    news: "words",
+    size: "medium",
+  },
+  memberAvatars: {
+    architect: { ...DEFAULT_ROLE_AVATARS.architect },
+    backend: { ...DEFAULT_ROLE_AVATARS.backend },
+    frontend: { ...DEFAULT_ROLE_AVATARS.frontend },
+    test: { ...DEFAULT_ROLE_AVATARS.test },
+    review: { ...DEFAULT_ROLE_AVATARS.review },
+    docs: { ...DEFAULT_ROLE_AVATARS.docs },
+    builder: { ...DEFAULT_ROLE_AVATARS.builder },
+  },
+  memberActions: { ...DEFAULT_MEMBER_ACTIONS },
 }
 
 export function roleOf(id) {

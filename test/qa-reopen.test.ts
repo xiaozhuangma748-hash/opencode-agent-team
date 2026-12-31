@@ -41,8 +41,10 @@ class QaReopenEnv {
   waiter: (() => void) | null = null
   closed = false
   _ctx: any = null
+  directory: string
 
-  constructor(public directory: string) {
+  constructor(directory: string) {
+    this.directory = directory
     this.sessions.set(ROOT, {
       id: ROOT,
       title: "Root",

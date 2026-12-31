@@ -165,6 +165,21 @@ const expandSection = (tree: any, title: string) => {
   hit.props.onPress()
 }
 
+const groupRows = (group: any) => (group?.children || [])
+  .slice(1)
+  .flatMap((child: any) => String(child?.props?.key || "").startsWith("activity-group-body:")
+    ? (child.children || []).filter((node: any) => !String(node.props?.key || "").startsWith("activity-flow"))
+    : [child])
+
+const activityRows = (tree: any) => {
+  const body = byKey(tree, "activity-body")
+  return (body?.children || [])
+    .filter((node: any) => String(node.props?.key || "").startsWith("activity-group:"))
+    .flatMap((group: any) => groupRows(group))
+}
+
+const groupHead = (tree: any, groupKey: string) => byKey(tree, `activity-group-head:${groupKey}`)
+
 const textsOf = (node: any) => walk(node).filter((n) => n.kind === "text").map((n) => String(n.text ?? ""))
 
 // 与 UI 预览截图同款数据：负责人↔成员 docs 消息、两次审查未通过、退回返工、派发审查与提交结果。
@@ -205,7 +220,7 @@ function renderExpanded(gui: GuiHarness) {
 }
 
 describe("activity-timeline-redesign: 时间线事件排版（OpenCode token）", () => {
-  test("截图同款数据：事件全量保留、消息/审查两行摘要与 subtle 任务 badge，例行事件压缩单行", async () => {
+  test("截图同款数据：事件全量保留、消息/审查两行摘要与组头任务徽标，例行事件压缩单行", async () => {
     const gui = makeGui(makeTeam({ activity: SCREENSHOT_ACTIVITY, messages: SCREENSHOT_MESSAGES }))
     gui.renderPanel({ sessionId: ROOT })
     await gui.wait()
@@ -213,27 +228,41 @@ describe("activity-timeline-redesign: 时间线事件排版（OpenCode token）"
     const body = byKey(tree, "activity-body")
     expect(body.props).toMatchObject({ gap: 0, w: "full" })
     expect(byText(tree, "来自任务板与成员会话 · 共 9 条").length).toBe(1)
-    expect(body.children.length).toBe(SCREENSHOT_ACTIVITY.length)
-    expect(body.children.map((r: any) => r.props.key)).toEqual([
+    // 同 taskID 聚合为单组，组头展示徽标 / 任务标题 / 条数 / 最新时间 / 折叠箭头
+    const rows = activityRows(tree)
+    expect(rows.length).toBe(SCREENSHOT_ACTIVITY.length)
+    expect(rows.map((r: any) => r.props.key)).toEqual([
       "a-msg-modify", "a-review-2", "a-rework-2", "a-review-dispatch",
       "a-submitted", "a-msg-done", "a-msg-rework", "a-review-1", "a-rework-1",
     ])
+    const headRow = groupHead(tree, "task:content-plan")
+    expect(headRow).toBeTruthy()
+    expect(headRow.children[0]).toMatchObject({ kind: "icon", text: "chevron-down" })
+    expect(headRow.children[1].props).toMatchObject({ text: "#content-plan", variant: "subtle" })
+    expect(byKey(headRow, "activity-group-title:task:content-plan").text).toBe("内容规划")
+    expect(byKey(headRow, "activity-group-title:task:content-plan").props.help).toBe("内容规划")
+    expect(byKey(headRow, "activity-group-count:task:content-plan").text).toBe("9 条")
+    expect(byKey(headRow, "activity-group-time:task:content-plan").text).toMatch(/^\d{2}:\d{2}$/)
 
     // 分组仍用现有 renderCollapsibleSection，12px gutter 与标题文字 23px 对齐
     const head = byKey(tree, "section-head:activity")
     expect(head.children[1].props).toMatchObject({ size: 12, weight: "medium", color: "text-weak" })
     expect(head.children[2].props).toMatchObject({ size: 11, color: "text-faint" })
     expect(byKey(tree, "section-body:activity").props.px).toBe(5)
-    body.children.forEach((row: any, index: number) => {
-      expect(row.props).toMatchObject({ gap: 6, align: "stretch", w: "full" })
+    rows.forEach((row: any, index: number) => {
+      expect(row.props).toMatchObject({ px: 5, gap: 6, align: "stretch", w: "full" })
+      expect(row.props.pt).toBeUndefined()
+      expect(row.props.pb).toBeUndefined()
       const gutter = row.children[0]
       expect(gutter.props).toMatchObject({ w: 12, align: "center", shrink: false })
       expect(gutter.children[0].props).toMatchObject({ w: 12, h: 12, align: "center", justify: "center", shrink: false })
       expect(gutter.children[0].children[0].props).toMatchObject({ w: 6, h: 6, radius: 3 })
-      expect(row.children[1].props).toMatchObject({ grow: 1, shrink: true, minW: 0, gap: 3, pb: 4 })
+      expect(row.children[1].props).toMatchObject({
+        key: `activity-content:${row.props.key}`, grow: 1, shrink: true, minW: 0, gap: 4, pt: 4, pb: 4,
+      })
       const connector = byKey(gutter, `activity-connector:${row.props.key}`)
       const tail = byKey(gutter, `activity-connector-tail:${row.props.key}`)
-      if (index < body.children.length - 1) {
+      if (index < rows.length - 1) {
         expect(connector.props).toMatchObject({ w: 1, fill: "border-weak", grow: 1 })
         expect(tail.props).toMatchObject({ w: 1, h: 3, fill: "border-weak" })
       } else {
@@ -241,8 +270,8 @@ describe("activity-timeline-redesign: 时间线事件排版（OpenCode token）"
         expect(tail).toBeUndefined()
       }
     })
-    // 不引入白色粗体大标题、彩色大卡片、额外背景卡片或左侧粗色条
-    const activityNodes = walk(body)
+    // 动态行内不引入白色粗体大标题、彩色大卡片、额外背景卡片或左侧粗色条（组头仅用 12px medium 标题）
+    const activityNodes = rows.flatMap((row: any) => walk(row))
     expect(activityNodes.filter((n) => n.props?.weight === "bold").length).toBe(0)
     expect(activityNodes.filter((n) => n.props?.weight === "medium" && n.props?.size === 12).length).toBe(0)
     expect(activityNodes.filter((n) => n.props?.fill === "surface-1" || n.props?.fill === "surface-2").length).toBe(0)
@@ -275,7 +304,7 @@ describe("activity-timeline-redesign: 时间线事件排版（OpenCode token）"
       expect(headline.children.at(-1).props).toMatchObject({ size: 11, color: "text-faint", tabular: true })
 
       const meta = byKey(row, `activity-meta:${id}`)
-      expect(byKey(meta, `activity-task:${id}`).props).toMatchObject({ text: "#content-plan", variant: "subtle" })
+      expect(walk(meta).filter((n) => n.kind === "badge").length).toBe(0)
       expect(meta.children.filter((n: any) => n.kind === "text").every((n: any) => n.props.size === 11)).toBe(true)
 
       const bodyText = byKey(row, `activity-body-text:${id}`)
@@ -315,7 +344,7 @@ describe("activity-timeline-redesign: 时间线事件排版（OpenCode token）"
       expect(compact.children[0].props).toMatchObject({ size: 12, weight: "regular", color: "text-base" })
       expect(compact.children[1].text).toBe(expectedCompact[id][1])
       expect(compact.children[1].props).toMatchObject({ size: 11, color: "text-weak" })
-      expect(byKey(compact, `activity-task:${id}`).props).toMatchObject({ text: "#content-plan", variant: "subtle" })
+      expect(walk(compact).filter((n) => n.kind === "badge").length).toBe(0)
       expect(compact.children.at(-1).text).toMatch(/^\d{2}:\d{2}$/)
       expect(compact.children.at(-1).props).toMatchObject({ size: 11, color: "text-faint", tabular: true })
       expect(row.children[1].children.length).toBe(1)
@@ -398,7 +427,7 @@ describe("activity-timeline-redesign: 时间线事件排版（OpenCode token）"
     await gui.wait()
     let tree = renderExpanded(gui)
     let body = byKey(tree, "activity-body")
-    expect(body.children.length).toBe(activity.length)
+    expect(activityRows(tree).length).toBe(activity.length)
     expect(byText(tree, "来自任务板与成员会话 · 共 12 条").length).toBe(1)
 
     // 全量事件文本无 undefined、无重复任务前缀
@@ -433,7 +462,7 @@ describe("activity-timeline-redesign: 时间线事件排版（OpenCode token）"
     await edgeGui.wait()
     tree = renderExpanded(edgeGui)
     body = byKey(tree, "activity-body")
-    expect(body.children.length).toBe(edgeActivity.length)
+    expect(activityRows(tree).length).toBe(edgeActivity.length)
     expect(textsOf(body).join("\n")).not.toContain("undefined")
     expect(textsOf(byKey(body, "e1"))).toContain("第 2 次返工")
     expect(textsOf(byKey(body, "e1"))).toContain("3 项问题待处理")
@@ -445,13 +474,14 @@ describe("activity-timeline-redesign: 时间线事件排版（OpenCode token）"
     expect(byKey(body, "activity-compact:e6").children[0].text).toBe("取消团队")
     expect(byKey(body, "activity-compact:e7").children[0].text).toBe("接受最终交付")
 
-    // 超过 12 条时仅渲染最近 12 条，事件不丢失在数据层（slice(-limit)）
-    const many = makeGui(makeTeam({ activity: Array.from({ length: 15 }, (_, i) => ({ id: `x${i}`, type: "plan.approved", text: "人类批准了计划，团队开始执行", at: 1700000000000 + i })) }))
+    // 超过 24 条时仅渲染最近 24 条，事件不丢失在数据层（slice(-limit)）
+    const many = makeGui(makeTeam({ activity: Array.from({ length: 30 }, (_, i) => ({ id: `x${i}`, type: "plan.approved", text: "人类批准了计划，团队开始执行", at: 1700000000000 + i })) }))
     many.renderPanel({ sessionId: ROOT })
     await many.wait()
     const manyTree = renderExpanded(many)
-    expect(byKey(manyTree, "activity-body").children.length).toBe(12)
-    expect(byKey(manyTree, "activity-body").children[0].props.key).toBe("x14")
+    expect(activityRows(manyTree).length).toBe(24)
+    expect(activityRows(manyTree)[0].props.key).toBe("x29")
+    expect(byText(manyTree, "来自任务板与成员会话 · 共 24 条").length).toBe(1)
   })
 
   test("engine 真实文案回归：不裁掉冒号前阶段说明、不破坏多任务与句中「任务 <id>」、不重复句首任务前缀", async () => {
@@ -524,7 +554,7 @@ describe("activity-timeline-redesign: 时间线事件排版（OpenCode token）"
       await gui.wait()
       const tree = renderExpanded(gui)
       const activity = byKey(tree, "activity-body")
-      expect(activity.children.length).toBe(batch.length)
+      expect(activityRows(tree).length).toBe(batch.length)
       for (const c of batch) {
         const row = byKey(activity, c.id)
         expect(row).toBeTruthy()
@@ -538,13 +568,14 @@ describe("activity-timeline-redesign: 时间线事件排版（OpenCode token）"
         expect(rowText).not.toMatch(/^\s*的|的[：:，,。]/m)
         const head = byKey(row, `activity-head:${c.id}`) || byKey(row, `activity-compact:${c.id}`)
         expect(head.children[0].text).toBe(c.title)
+        expect(walk(row).filter((n) => n.kind === "badge").length).toBe(0)
         if (c.taskID) {
-          expect(byKey(row, `activity-task:${c.id}`).props.text).toBe(`#${c.taskID}`)
+          expect(byKey(tree, `activity-group-badge:task:${c.taskID}`).props.text).toBe(`#${c.taskID}`)
         }
       }
     }
 
-    // member.reminder 的句首任务前缀已剥离，仅 badge 展示 #t1
+    // member.reminder 的句首任务前缀已剥离，仅组头徽标展示 #t1
     const reminder = rows.get("r-member")
     expect(byKey(reminder, "activity-compact:r-member").children[0].text).toBe("提醒成员提交")
     expect(textsOf(reminder).join("\n")).not.toContain("任务 t1")
@@ -560,17 +591,17 @@ describe("activity-timeline-redesign: 时间线事件排版（OpenCode token）"
     expect(textsOf(byKey(parallel, "activity-head:b-parallel")).join(" ")).toContain("并行写入准备失败")
     expect(byKey(parallel, "activity-body-text:b-parallel").text).toBe("git worktree 不可用")
 
-    // task.retried 纯文本不再渲染裸任务 ID，仅由 #taskID badge 展示
+    // task.retried 纯文本不再渲染裸任务 ID，仅由组头 #taskID 徽标展示
     const plainRetried = byKey(rows.get("rt-plain"), "activity-compact:rt-plain")
     expect(plainRetried.children[0].text).toBe("重试任务")
     expect(plainRetried.children[1].kind).toBe("box")
-    expect(plainRetried.children[2].props.text).toBe("#t1")
-    expect(plainRetried.children[2].props.variant).toBe("subtle")
+    expect(plainRetried.children[2].text).toMatch(/^\d{2}:\d{2}$/)
+    expect(walk(plainRetried).filter((n) => n.kind === "badge").length).toBe(0)
     expect(textsOf(plainRetried).join(" ")).not.toMatch(/(?:^|\s)t1(?:\s|$)/)
 
-    // 数字开头 taskID 的前缀已剥离，不与 badge 重复
+    // 数字开头 taskID 的前缀已剥离，不与组头徽标重复
     const numReview = rows.get("n-failed-review")
-    expect(byKey(numReview, "activity-task:n-failed-review").props.text).toBe("#123")
+    expect(walk(numReview).filter((n) => n.kind === "badge").length).toBe(0)
     expect(textsOf(byKey(numReview, "activity-head:n-failed-review")).join(" ")).toContain("第 1 次返工")
     expect(textsOf(byKey(numReview, "activity-head:n-failed-review")).join(" ")).not.toContain("任务 123")
     expect(byKey(numReview, "activity-body-text:n-failed-review").text).toBe("审查意见")
@@ -611,7 +642,7 @@ describe("activity-timeline-redesign: 时间线事件排版（OpenCode token）"
     await gui.wait()
     const tree = renderExpanded(gui)
     const body = byKey(tree, "activity-body")
-    expect(body.children.map((r: any) => r.props.key)).toEqual(["a-d", "a-c", "a-b", "a-a"])
+    expect(activityRows(tree).map((r: any) => r.props.key)).toEqual(["a-d", "a-c", "a-b", "a-a"])
     expect(byKey(body, "activity-body-text:a-a").text).toBe(a)
     expect(byKey(body, "activity-body-text:a-b").text).toBe(b)
     expect(byKey(body, "activity-body-text:a-c").text).toBe(c)
@@ -632,7 +663,7 @@ describe("activity-timeline-redesign: 时间线事件排版（OpenCode token）"
     await gui.wait()
     const tree = renderExpanded(gui)
     // final.rejected 保留原事件语义
-    expect(byKey(tree, "activity-body").children.map((r: any) => r.props.key)).toEqual(["legacy-failed", "known-blocked", "known-plan", "known-final"])
+    expect(activityRows(tree).map((r: any) => r.props.key)).toEqual(["legacy-failed", "known-blocked", "known-plan", "known-final"])
     const finalText = JSON.stringify(tree)
     expect(finalText).toContain("退回最终交付")
     expect(finalText).toContain("审查未通过项仍存在")
@@ -641,9 +672,163 @@ describe("activity-timeline-redesign: 时间线事件排版（OpenCode token）"
     expect(finalText).toContain("任务阻塞")
     expect(finalText).toContain("审查未通过且返工次数耗尽，需人工处理")
     // 未知类型兜底仍识别为审查未通过
-    const legacyRow = byKey(tree, "activity-body").children[0]
+    const legacyRow = activityRows(tree)[0]
     expect(byKey(legacyRow, "activity-head:legacy-failed")).toBeTruthy()
     expect(JSON.stringify(legacyRow)).toContain("审查未通过")
     expect(JSON.stringify(legacyRow)).toContain("遗留事件文本")
+  })
+
+  test("运行中分组单条连续流光与箭头中心对齐：行 px:5、组级 pin 轨道、正 dy 随展开自适应、折叠后无 loop", async () => {
+    const gui = makeGui(makeTeam({ activity: SCREENSHOT_ACTIVITY, messages: SCREENSHOT_MESSAGES }))
+    gui.renderPanel({ sessionId: ROOT })
+    await gui.wait()
+    let tree = renderExpanded(gui)
+
+    const head = groupHead(tree, "task:content-plan")
+    expect(head.props.px).toBe(5)
+    expect(head.children[0].props.size).toBe(12)
+    const headCenter = Number(head.props.px) + Number(head.children[0].props.size) / 2
+    expect(headCenter).toBe(11)
+    const rows = activityRows(tree)
+    expect(rows.length).toBe(9)
+    for (const row of rows) {
+      expect(row.props.px).toBe(5)
+      expect(Number(row.props.px) + Number(row.children[0].props.w) / 2).toBe(headCenter)
+      expect(row.props.pt).toBeUndefined()
+      expect(row.props.pb).toBeUndefined()
+      expect(row.children[1].props).toMatchObject({ key: `activity-content:${row.props.key}`, pt: 4, pb: 4 })
+    }
+
+    const track = byKey(tree, "activity-flow-track:task:content-plan")
+    const flow = byKey(tree, "activity-flow:task:content-plan")
+    expect(track).toBeTruthy()
+    expect(flow).toBeTruthy()
+    expect(track.props).toMatchObject({ w: 12, align: "center", justify: "start", clip: true })
+    expect(track.props.pin).toEqual({ left: 5, top: 10, bottom: 26 })
+    expect(track.props.loop).toBeUndefined()
+    expect(track.children).toEqual([flow])
+    // 唯一 loop 在 in-flow 流光容器上（非 image、非 pin），光团 = 亮核 + 渐隐拖尾多层柔光。
+    expect(flow.kind).not.toBe("image")
+    expect(flow.props).toMatchObject({ key: "activity-flow:task:content-plan", w: 1, align: "center", shrink: false })
+    expect(flow.props.pin).toBeUndefined()
+    expect(flow.props.loop).toMatch(/^slide:\d+(\.\d+)?:0:\d+$/)
+    const flowParts = String(flow.props.loop).split(":")
+    const dyBefore = Number(flowParts[3])
+    const secondsBefore = Number(flowParts[1])
+    const layers = flow.children
+    expect(layers.length).toBeGreaterThanOrEqual(3)
+    const layerOpacities = layers.map((layer: any) => Number(layer.props.opacity))
+    const layerHeights = layers.map((layer: any) => Number(layer.props.h))
+    expect(new Set(layerOpacities).size).toBeGreaterThanOrEqual(2)
+    expect(new Set(layerHeights).size).toBeGreaterThanOrEqual(2)
+    for (const layer of layers) {
+      expect(layer.kind).toBe("box")
+      expect(layer.props).toMatchObject({ w: 1, fill: "#86efac", shrink: false })
+      expect(layer.props.loop).toBeUndefined()
+      expect(layer.props.pin).toBeUndefined()
+    }
+    const coreLayer = layers.at(-1)
+    expect(Number(coreLayer.props.opacity)).toBe(1)
+    expect(coreLayer.props.radius).toBe(1)
+    expect(Number(coreLayer.props.h)).toBeGreaterThanOrEqual(8)
+    expect(Number(coreLayer.props.h)).toBeLessThanOrEqual(12)
+    const tailLayer = layers[0]
+    expect(Number(tailLayer.props.opacity)).toBeGreaterThanOrEqual(0.15)
+    expect(Number(tailLayer.props.opacity)).toBeLessThanOrEqual(0.25)
+    expect(Number(tailLayer.props.h)).toBeGreaterThanOrEqual(16)
+    expect(Number(tailLayer.props.h)).toBeLessThanOrEqual(24)
+    const flowHeightBefore = layerHeights.reduce((sum: number, h: number) => sum + h, 0)
+    expect(flowHeightBefore).toBeGreaterThanOrEqual(36)
+    expect(flowHeightBefore).toBeLessThanOrEqual(52)
+    expect(dyBefore).toBeGreaterThanOrEqual(32 * (rows.length - 1) + flowHeightBefore)
+    const oldSecondsBefore = Math.max(2, Math.min(6, Math.round((dyBefore / 60) * 10) / 10))
+    const slowSecondsBefore = Math.max(3, Math.min(12, Math.round((dyBefore / 30) * 10) / 10))
+    expect(secondsBefore).toBe(slowSecondsBefore)
+    expect(secondsBefore).toBeGreaterThanOrEqual(3)
+    expect(secondsBefore).toBeLessThanOrEqual(12)
+    expect(secondsBefore).toBeGreaterThan(oldSecondsBefore)
+    // 无行级 flow，也无任何 loop 挂在 pin / image 上
+    expect(walk(byKey(tree, "activity-body")).filter((n) => String(n.props?.key || "").startsWith("activity-flow"))).toHaveLength(2)
+    for (const node of walk(byKey(tree, "activity-body")).filter((n) => n.props?.loop)) {
+      expect(node.kind).not.toBe("image")
+      expect(node.props?.pin).toBeUndefined()
+    }
+    // 最靠上可见运行中分组首行圆点闪烁
+    expect(rows[0].children[0].children[0].children[0].props.loop).toBe("blink:1.2:0.25")
+    expect(rows[1].children[0].children[0].children[0].props.loop).toBeUndefined()
+
+    // 展开正文后按 activityFlowDistance 重算 dy / 时长，依然为正且不越过组跨度
+    byKey(tree, "activity-toggle:a-msg-modify").props.onPress()
+    tree = gui.renderPanel({ sessionId: ROOT })
+    const expandedFlow = byKey(tree, "activity-flow:task:content-plan")
+    const expandedParts = String(expandedFlow.props.loop).split(":")
+    expect(Number(expandedParts[3])).toBeGreaterThan(dyBefore)
+    expect(Number(expandedParts[1])).toBeGreaterThanOrEqual(secondsBefore)
+    expect(byKey(tree, "activity-flow-track:task:content-plan").children).toEqual([expandedFlow])
+
+    // 折叠组头后组内行和流光都消失，全树无 loop
+    groupHead(tree, "task:content-plan").props.onPress()
+    tree = gui.renderPanel({ sessionId: ROOT })
+    expect(activityRows(tree).length).toBe(0)
+    expect(byKey(tree, "activity-flow-track:task:content-plan")).toBeUndefined()
+    expect(walk(byKey(tree, "activity-body")).filter((n) => n.props?.loop).length).toBe(0)
+  })
+
+  test("时间线竖线连续几何：行无纵向 padding、内容列承担 pt/pb 4，gutter 满高且流光轨道对齐首末圆点中心", async () => {
+    const team = makeTeam({
+      tasks: [{ id: "content-plan", title: "内容规划", status: "in_progress", role: "docs" }],
+      activity: [
+        { id: "v1", type: "task.rework", taskID: "content-plan", tone: "warning", at: 1700000001000, text: "任务 content-plan 退回返工（第 1 次）" },
+        { id: "v2", type: "task.submitted", taskID: "content-plan", tone: "success", at: 1700000002000, text: "任务 content-plan 提交结果（2 条证据）" },
+      ],
+    })
+    const gui = makeGui(team)
+    gui.renderPanel({ sessionId: ROOT })
+    await gui.wait()
+    const tree = renderExpanded(gui)
+    const rows = activityRows(tree)
+    expect(rows).toHaveLength(2)
+    rows.forEach((row: any, index: number) => {
+      // 行容器去掉 pt/pb，gutter（dot+connector+tail）在 stretch 行中撑满整行并接到下一行圆点。
+      expect(row.props).toMatchObject({ px: 5, gap: 6, align: "stretch", w: "full" })
+      expect(row.props.pt).toBeUndefined()
+      expect(row.props.pb).toBeUndefined()
+      const gutter = row.children[0]
+      expect(gutter.props).toMatchObject({ w: 12, align: "center", shrink: false })
+      expect(gutter.children[0].props).toMatchObject({ w: 12, h: 12, shrink: false })
+      if (index < rows.length - 1) {
+        expect(gutter.children).toHaveLength(3)
+        expect(gutter.children[1].props).toMatchObject({ w: 1, fill: "border-weak", grow: 1, shrink: false })
+        expect(gutter.children[2].props).toMatchObject({ w: 1, h: 3, fill: "border-weak", shrink: false })
+      } else {
+        expect(gutter.children).toHaveLength(1)
+      }
+      const content = row.children[1]
+      expect(content.props).toMatchObject({
+        key: `activity-content:${row.props.key}`, pt: 4, pb: 4, grow: 1, shrink: true, minW: 0,
+      })
+    })
+    // 组内容 pt 4 + 槽中心 6 = 首行圆点中心 10；末行紧凑行高估算 28+4=32，距底 32-6=26。
+    const track = byKey(tree, "activity-flow-track:task:content-plan")
+    const flow = byKey(tree, "activity-flow:task:content-plan")
+    expect(track.props.pin).toEqual({ left: 5, top: 10, bottom: 26 })
+    // 轨道两端分别与首行/末行圆点中心重合：top = body pt + 6，bottom = lastH - 6。
+    expect(track.props.pin.top).toBe(byKey(tree, "activity-group-body:task:content-plan").props.pt + 6)
+    expect(track.props.pin.bottom).toBe((28 + 4) - 6)
+    expect(flow.kind).toBe("col")
+    expect(flow.props.loop).toMatch(/^slide:\d+(\.\d+)?:0:\d+$/)
+    expect(flow.children.every((layer: any) => layer.kind === "box" && layer.props.fill === "#86efac")).toBe(true)
+    expect(new Set(flow.children.map((layer: any) => Number(layer.props.opacity))).size).toBeGreaterThanOrEqual(2)
+    expect(Number(flow.children.at(-1).props.opacity)).toBe(1)
+    const totalFlowH = flow.children.reduce((sum: number, layer: any) => sum + Number(layer.props.h), 0)
+    expect(totalFlowH).toBeGreaterThanOrEqual(36)
+    expect(totalFlowH).toBeLessThanOrEqual(52)
+    const flowParts = String(flow.props.loop).split(":")
+    const seconds = Number(flowParts[1])
+    const dy = Number(flowParts[3])
+    expect(dy).toBeGreaterThanOrEqual(24 + totalFlowH)
+    expect(seconds).toBe(Math.max(3, Math.min(12, Math.round((dy / 30) * 10) / 10)))
+    expect(seconds).toBeGreaterThanOrEqual(3)
+    expect(seconds).toBeLessThanOrEqual(12)
   })
 })
