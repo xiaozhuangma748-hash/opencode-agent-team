@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>左侧栏「智能体团队」提醒区 · 方案预览</title>
+<style>
+  :root {
+    --page: #060606;
+    --card: #111111;
+    --side: #0f0f0f;
+    --line: #1e1e1e;
+    --text-strong: #ededed;
+    --text: #cfcfcf;
+    --muted: #8a8a8a;
+    --weak: #6b6b6b;
+    --hover: #232323;
+    --green: #3ecf8e;
+    --amber: #f2b33d;
+    --red: #f06565;
+    --blue: #5b9bff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--page);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    padding: 28px 28px 36px;
+  }
+  .page-head { max-width: 1600px; margin: 0 0 22px; }
+  .page-head h1 { margin: 0 0 6px; font-size: 18px; font-weight: 600; color: var(--text-strong); letter-spacing: .2px; }
+  .page-head p { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.6; }
+  .grid {
+    display: flex; gap: 18px; align-items: flex-start;
+    overflow-x: auto; padding-bottom: 14px;
+  }
+  .card {
+    flex: none; width: 300px; background: var(--card);
+    border: 1px solid var(--line); border-radius: 16px; padding: 14px 14px 16px;
+  }
+  .card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .tag {
+    font-size: 11px; font-weight: 600; letter-spacing: .3px; color: #b9b9b9;
+    background: #1d1d1d; border: 1px solid #292929; border-radius: 6px; padding: 2px 7px;
+  }
+  .card-head .name { font-size: 13.5px; font-weight: 600; color: var(--text-strong); }
+  .cap { font-size: 11.5px; line-height: 1.6; color: var(--muted); min-height: 54px; margin: 0 0 10px; }
+  .cap b { color: #b9b9b9; font-weight: 500; }
+
+  /* ---------- 侧栏上下文 ---------- */
+  .side {
+    background: var(--side); border: 1px solid #1b1b1b; border-radius: 12px;
+    padding: 8px 6px 6px; overflow: hidden;
+  }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px;
+    border-radius: 8px; font-size: 14px; color: #c4c4c4;
+  }
+  .nav-item .ic { width: 17px; height: 17px; color: #9a9a9a; }
+  .sec-label { padding: 12px 10px 6px; font-size: 12.5px; color: #7a7a7a; }
+  .pin-item { padding: 6px 10px; border-radius: 8px; }
+  .pin-item .t { font-size: 14px; color: #e2e2e2; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pin-item .s { font-size: 11px; color: #727272; margin-top: 2px; }
+  .pin-item.active { background: #292929; }
+  .ic { width: 16px; height: 16px; display: inline-block; flex: none; }
+  .ic use { pointer-events: none; }
+
+  /* ---------- 方案 A：图标胶囊行 ---------- */
+  .rm { padding: 2px 4px 2px; }
+  .rm-hdr {
+    display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px;
+    font-size: 11.5px; font-weight: 600; color: #808080; letter-spacing: .2px;
+  }
+  .rm-hdr .ic { width: 13px; height: 13px; color: #7a7a7a; }
+  .rm-hdr .rm-cnt { margin-left: auto; font-weight: 500; color: #6f6f6f; }
+  .rm-row {
+    display: flex; align-items: center; gap: 9px; height: 34px; padding: 0 8px;
+    border-radius: 9px; font-size: 13.5px; color: #dcdcdc;
+  }
+  .rm-row .rm-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rm-row .rm-chev { width: 14px; height: 14px; color: #5f5f5f; }
+  .rm-row .rm-num { font-size: 11px; font-variant-numeric: tabular-nums; color: #8a8a8a; }
+  .rm-a .rm-row.acc { background: #1c1c1c; }
+  .rm-a .rm-row.acc .rm-title { color: #f3f3f3; font-weight: 600; }
+  .rm-tile {
+    width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; flex: none;
+  }
+  .rm-tile .ic { width: 15px; height: 15px; }
+  .rm-tile.green { background: rgba(62, 207, 142, .15); color: var(--green); }
+  .rm-tile.amber { background: rgba(242, 179, 61, .14); color: var(--amber); }
+  .rm-tile.blue  { background: rgba(91, 155, 255, .14); color: var(--blue); }
+  .rm-tile.red   { background: rgba(240, 101, 101, .14); color: var(--red); }
+  .rm-num.amber { color: var(--amber); }
+  .rm-num.blue { color: var(--blue); }
+
+  /* ---------- 方案 B：进度圆环行 ---------- */
+  .rm-b .rm-row { height: 38px; gap: 10px; padding: 0 8px; }
+  .rm-b .rm-row.acc { background: linear-gradient(90deg, rgba(62, 207, 142, .10), rgba(62, 207, 142, 0) 70%); }
+  .rm-b .rm-row.acc .rm-title { color: #f4f4f4; font-weight: 600; }
+  .ring {
+    --p: 100; --c: var(--blue);
+    width: 30px; height: 30px; border-radius: 50%; flex: none; display: grid; place-items: center;
+    background: conic-gradient(var(--c) calc(var(--p) * 1%), rgba(255, 255, 255, .09) 0);
+  }
+  .ring > i {
+    width: 24px; height: 24px; border-radius: 50%; background: #131313;
+    display: grid; place-items: center; font-style: normal;
+  }
+  .ring .ic { width: 13px; height: 13px; color: var(--c); }
+  .ring.green { --c: var(--green); box-shadow: 0 0 0 3px rgba(62, 207, 142, .10); }
+  .ring.amber { --c: var(--amber); }
+  .ring.blue  { --c: var(--blue); }
+  .ring.red   { --c: var(--red); }
+  .rm-b .rm-badge {
+    position: relative; margin-left: auto;
+  }
+  .rm-b .rm-badge .n {
+    font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+    padding: 1px 6px; border-radius: 999px; background: rgba(255, 255, 255, .07); color: #a9a9a9;
+  }
+  .rm-b .rm-badge .n.amber { background: rgba(242, 179, 61, .14); color: var(--amber); }
+  .rm-b .rm-badge .n.blue { background: rgba(91, 155, 255, .14); color: var(--blue); }
+  .rm-b .rm-badge .n.green { background: rgba(62, 207, 142, .16); color: var(--green); }
+
+  /* ---------- 方案 C：图标磁贴 ---------- */
+  .rm-c .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; padding: 2px 4px 4px; }
+  .tile-card {
+    display: flex; flex-direction: column; align-items: center; gap: 5px;
+    padding: 7px 2px 6px; border-radius: 11px; border: 1px solid transparent;
+  }
+  .tile-ico {
+    position: relative; width: 42px; height: 42px; border-radius: 13px;
+    display: grid; place-items: center;
+  }
+  .tile-ico .ic { width: 21px; height: 21px; }
+  .tile-ico.green { background: linear-gradient(160deg, rgba(62, 207, 142, .26), rgba(62, 207, 142, .10)); color: var(--green); }
+  .tile-ico.amber { background: linear-gradient(160deg, rgba(242, 179, 61, .24), rgba(242, 179, 61, .08)); color: var(--amber); }
+  .tile-ico.blue  { background: linear-gradient(160deg, rgba(91, 155, 255, .24), rgba(91, 155, 255, .08)); color: var(--blue); }
+  .tile-ico.muted { background: rgba(255, 255, 255, .05); color: #8a8a8a; border: 1px dashed #333; }
+  .tile-badge {
+    position: absolute; top: -4px; right: -5px; min-width: 16px; height: 16px; padding: 0 4px;
+    border-radius: 9px; background: var(--c, #444); color: #0b0b0b;
+    font-size: 9.5px; font-weight: 700; display: grid; place-items: center; line-height: 1;
+    border: 2px solid var(--side); box-sizing: content-box;
+  }
+  .tile-badge.green { --c: var(--green); }
+  .tile-badge.amber { --c: var(--amber); }
+  .tile-badge.blue  { --c: var(--blue); color: #06101f; }
+  .tile-name { font-size: 10.5px; color: #a9a9a9; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile-card.acc {
+    background: linear-gradient(180deg, rgba(62, 207, 142, .10), rgba(62, 207, 142, .02));
+    border-color: rgba(62, 207, 142, .32); box-shadow: 0 0 0 3px rgba(62, 207, 142, .05);
+  }
+  .tile-card.acc .tile-name { color: #e9f7ef; }
+
+  /* ---------- 方案 D：状态胶囊条 ---------- */
+  .rm-d { padding: 8px 8px 4px; display: flex; flex-direction: column; gap: 8px; }
+  .rm-d .hdr-line { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: #808080; }
+  .rm-d .hdr-line .ic { width: 13px; height: 13px; color: #7a7a7a; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px;
+    border-radius: 999px; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+    border: 1px solid transparent;
+  }
+  .chip .ic { width: 14px; height: 14px; }
+  .chip.green { color: var(--green); background: rgba(62, 207, 142, .13); border-color: rgba(62, 207, 142, .28); }
+  .chip.amber { color: var(--amber); background: rgba(242, 179, 61, .11); border-color: rgba(242, 179, 61, .24); }
+  .chip.blue  { color: var(--blue); background: rgba(91, 155, 255, .11); border-color: rgba(91, 155, 255, .24); }
+  .chip .sub { font-weight: 500; opacity: .72; font-size: 11px; }
+
+  /* ---------- 方案 E：通知卡片 + 快捷操作 ---------- */
+  .rm-e .acc-card {
+    display: flex; align-items: center; gap: 10px; padding: 9px 9px 9px 10px; margin: 2px 2px 4px;
+    border-radius: 12px; border: 1px solid rgba(62, 207, 142, .30);
+    background: linear-gradient(135deg, rgba(62, 207, 142, .15), rgba(62, 207, 142, .04));
+  }
+  .rm-e .acc-card .lead {
+    width: 28px; height: 28px; border-radius: 9px; flex: none; display: grid; place-items: center;
+    background: rgba(62, 207, 142, .20); color: var(--green);
+  }
+  .rm-e .acc-card .lead .ic { width: 16px; height: 16px; }
+  .rm-e .acc-card .ttl { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; color: #f4f4f4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rm-e .acc-card .go {
+    width: 26px; height: 26px; border-radius: 50%; flex: none; display: grid; place-items: center;
+    background: var(--green); color: #07160f;
+  }
+  .rm-e .acc-card .go .ic { width: 14px; height: 14px; stroke-width: 2.4; }
+  .rm-e .rm-row { height: 34px; }
+  .rm-e .rm-tile { width: 26px; height: 26px; border-radius: 8px; }
+
+  /* ---------- 说明条 ---------- */
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 6px; font-size: 11.5px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .dot.green { background: var(--green); }
+  .dot.amber { background: var(--amber); }
+  .dot.blue { background: var(--blue); }
+  .dot.red { background: var(--red); }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 20h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 9.5V21h13V9.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m16.5 16.5 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 7v5l3.5 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-team" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M2.8 20c0-3.2 2.8-5.4 6.2-5.4s6.2 2.2 6.2 5.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="17.2" cy="9" r="2.4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M17 14.6c2.6.4 4.2 2.2 4.2 5.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m8 12.3 2.9 2.9 5.2-5.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 5 5L19 7.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 3.8 21.6 20H2.4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 9.6v4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="17" r="1" fill="currentColor"/></symbol>
+  <symbol id="i-circle-excl" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7.4v5.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="16.4" r="1" fill="currentColor"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l2.6-6.2 4.2 12.4L16.4 12H21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.4" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="6" cy="19" r="2.4" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="18" cy="7" r="2.4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M6 7.4v9.2M18 9.4c0 3.6-3.2 4.6-6.6 5.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
+</svg>
+
+<div class="page-head">
+  <h1>左侧栏「智能体团队」提醒区 · 方案预览</h1>
+  <p>位置：左侧栏「自动化」下方、「已置顶」上方。5 种图标化方向，示例数据：1 个待验收 + 1 个待处理（2 个高风险门禁）+ 1 个进行中（2/5 成员运行）。选中方案后我按对应样式改代码。</p>
+</div>
+
+<div class="grid">
+
+  <!-- 方案 A -->
+  <div class="card">
+    <div class="card-head"><span class="tag">方案 A</span><span class="name">图标胶囊行</span></div>
+    <p class="cap">每行 <b>24px 淡色圆角图标块</b> + 团队名 + 数字/箭头。待验收行加淡底与加粗标题；最克制、信息量最平衡。</p>
+    <div class="side">
+      <div class="nav-item"><svg class="ic"><use href="#i-new"/></svg>新建会话</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-home"/></svg>主页</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-search"/></svg>搜索会话</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-clock"/></svg>自动化</div>
+
+      <div class="rm rm-a">
+        <div class="rm-hdr"><svg class="ic"><use href="#i-team"/></svg><span>智能体团队</span><span class="rm-cnt">3</span></div>
+        <div class="rm-row acc">
+          <span class="rm-tile green"><svg class="ic"><use href="#i-check-circle"/></svg></span>
+          <span class="rm-title">团队任务测试</span>
+          <svg class="ic rm-chev"><use href="#i-chevron"/></svg>
+        </div>
+        <div class="rm-row">
+          <span class="rm-tile amber"><svg class="ic"><use href="#i-warning"/></svg></span>
+          <span class="rm-title">登录接口重构</span>
+          <span class="rm-num amber">2</span>
+          <svg class="ic rm-chev"><use href="#i-chevron"/></svg>
+        </div>
+        <div class="rm-row">
+          <span class="rm-tile blue"><svg class="ic"><use href="#i-activity"/></svg></span>
+          <span class="rm-title">发布前检查</span>
+          <span class="rm-num blue">2/5</span>
+          <svg class="ic rm-chev"><use href="#i-chevron"/></svg>
+        </div>
+      </div>
+
+      <div class="sec-label">已置顶</div>
+      <div class="pin-item"><div class="t">opencode TUI 智能体团队插件</div><div class="s">opencode</div></div>
+      <div class="pin-item"><div class="t">公司vpn上传文件</div><div class="s">opencode</div></div>
+      <div class="pin-item active"><div class="t">团队任务测试</div><div class="s">opencode</div></div>
+    </div>
+  </div>
+
+  <!-- 方案 B -->
+  <div class="card">
+    <div class="card-head"><span class="tag">方案 B</span><span class="name">进度圆环行</span></div>
+    <p class="cap">左侧 <b>30px 圆环图标</b>：待验收满环绿色带柔光，进行中按成员进度填充圆环，待处理黄色环 + 数字胶囊。视觉上更“活”、图标感更强。</p>
+    <div class="side">
+      <div class="nav-item"><svg class="ic"><use href="#i-new"/></svg>新建会话</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-home"/></svg>主页</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-search"/></svg>搜索会话</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-clock"/></svg>自动化</div>
+
+      <div class="rm rm-b">
+        <div class="rm-hdr"><svg class="ic"><use href="#i-team"/></svg><span>智能体团队</span><span class="rm-cnt">3</span></div>
+        <div class="rm-row acc">
+          <span class="ring green" style="--p:100"><i><svg class="ic"><use href="#i-check"/></svg></i></span>
+          <span class="rm-title">团队任务测试</span>
+          <span class="rm-badge"><span class="n green">验收</span></span>
+          <svg class="ic rm-chev"><use href="#i-chevron"/></svg>
+        </div>
+        <div class="rm-row">
+          <span class="ring amber" style="--p:100"><i><svg class="ic"><use href="#i-warning"/></svg></i></span>
+          <span class="rm-title">登录接口重构</span>
+          <span class="rm-badge"><span class="n amber">2</span></span>
+          <svg class="ic rm-chev"><use href="#i-chevron"/></svg>
+        </div>
+        <div class="rm-row">
+          <span class="ring blue" style="--p:40"><i><svg class="ic"><use href="#i-activity"/></svg></i></span>
+          <span class="rm-title">发布前检查</span>
+          <span class="rm-badge"><span class="n blue">2/5</span></span>
+          <svg class="ic rm-chev"><use href="#i-chevron"/></svg>
+        </div>
+      </div>
+
+      <div class="sec-label">已置顶</div>
+      <div class="pin-item"><div class="t">opencode TUI 智能体团队插件</div><div class="s">opencode</div></div>
+      <div class="pin-item"><div class="t">公司vpn上传文件</div><div class="s">opencode</div></div>
+      <div class="pin-item active"><div class="t">团队任务测试</div><div class="s">opencode</div></div>
+    </div>
+  </div>
+
+  <!-- 方案 C -->
+  <div class="card">
+    <div class="card-head"><span class="tag">方案 C</span><span class="name">图标磁贴墙</span></div>
+    <p class="cap"><b>44px 大图标磁贴</b>排成一行，角标显示数字/进度，团队名缩到 10.5px 一行。最像“图标墙”，扫一眼就知道状态；第 4 格为「全部团队」入口。</p>
+    <div class="side">
+      <div class="nav-item"><svg class="ic"><use href="#i-new"/></svg>新建会话</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-home"/></svg>主页</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-search"/></svg>搜索会话</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-clock"/></svg>自动化</div>
+
+      <div class="rm rm-c">
+        <div class="rm-hdr"><svg class="ic"><use href="#i-team"/></svg><span>智能体团队</span><span class="rm-cnt">3</span></div>
+        <div class="tiles">
+          <div class="tile-card acc">
+            <span class="tile-ico green">
+              <svg class="ic"><use href="#i-check-circle"/></svg>
+              <span class="tile-badge green">!</span>
+            </span>
+            <span class="tile-name">团队任务测试</span>
+          </div>
+          <div class="tile-card">
+            <span class="tile-ico amber">
+              <svg class="ic"><use href="#i-warning"/></svg>
+              <span class="tile-badge amber">2</span>
+            </span>
+            <span class="tile-name">登录接口重构</span>
+          </div>
+          <div class="tile-card">
+            <span class="tile-ico blue">
+              <svg class="ic"><use href="#i-activity"/></svg>
+              <span class="tile-badge blue">2/5</span>
+            </span>
+            <span class="tile-name">发布前检查</span>
+          </div>
+          <div class="tile-card">
+            <span class="tile-ico muted"><svg class="ic"><use href="#i-grid"/></svg></span>
+            <span class="tile-name" style="color:#6f6f6f">全部</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sec-label">已置顶</div>
+      <div class="pin-item"><div class="t">opencode TUI 智能体团队插件</div><div class="s">opencode</div></div>
+      <div class="pin-item"><div class="t">公司vpn上传文件</div><div class="s">opencode</div></div>
+      <div class="pin-item active"><div class="t">团队任务测试</div><div class="s">opencode</div></div>
+    </div>
+  </div>
+
+  <!-- 方案 D -->
+  <div class="card">
+    <div class="card-head"><span class="tag">方案 D</span><span class="name">状态胶囊条（极简）</span></div>
+    <p class="cap">整块只有<b>一行状态胶囊</b>：绿 ✓ 数量、黄 ⚠ 数量、蓝 ◐ 进度，没有团队名。占空间最小、图标最多，点胶囊跳到对应类别的第一个团队。</p>
+    <div class="side">
+      <div class="nav-item"><svg class="ic"><use href="#i-new"/></svg>新建会话</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-home"/></svg>主页</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-search"/></svg>搜索会话</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-clock"/></svg>自动化</div>
+
+      <div class="rm rm-d">
+        <div class="hdr-line"><svg class="ic"><use href="#i-team"/></svg><span>智能体团队</span></div>
+        <div class="chips">
+          <span class="chip green"><svg class="ic"><use href="#i-check-circle"/></svg>1</span>
+          <span class="chip amber"><svg class="ic"><use href="#i-warning"/></svg>2</span>
+          <span class="chip blue"><svg class="ic"><use href="#i-activity"/></svg>2<span class="sub">/5</span></span>
+        </div>
+      </div>
+
+      <div class="sec-label">已置顶</div>
+      <div class="pin-item"><div class="t">opencode TUI 智能体团队插件</div><div class="s">opencode</div></div>
+      <div class="pin-item"><div class="t">公司vpn上传文件</div><div class="s">opencode</div></div>
+      <div class="pin-item active"><div class="t">团队任务测试</div><div class="s">opencode</div></div>
+    </div>
+  </div>
+
+  <!-- 方案 E -->
+  <div class="card">
+    <div class="card-head"><span class="tag">方案 E</span><span class="name">通知卡片 + 快捷操作</span></div>
+    <p class="cap">待验收做成<b>绿色通知卡</b>，右侧直接给一个<b>圆形 ✓ 按钮</b>（一键进验收）；待处理/进行中保持单行图标。重点最突出，层次最强。</p>
+    <div class="side">
+      <div class="nav-item"><svg class="ic"><use href="#i-new"/></svg>新建会话</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-home"/></svg>主页</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-search"/></svg>搜索会话</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-clock"/></svg>自动化</div>
+
+      <div class="rm rm-e">
+        <div class="rm-hdr"><svg class="ic"><use href="#i-team"/></svg><span>智能体团队</span><span class="rm-cnt">3</span></div>
+        <div class="acc-card">
+          <span class="lead"><svg class="ic"><use href="#i-check-circle"/></svg></span>
+          <span class="ttl">团队任务测试</span>
+          <span class="go"><svg class="ic"><use href="#i-check"/></svg></span>
+        </div>
+        <div class="rm-row">
+          <span class="rm-tile amber"><svg class="ic"><use href="#i-warning"/></svg></span>
+          <span class="rm-title">登录接口重构</span>
+          <span class="rm-num amber">2</span>
+          <svg class="ic rm-chev"><use href="#i-chevron"/></svg>
+        </div>
+        <div class="rm-row">
+          <span class="rm-tile blue"><svg class="ic"><use href="#i-activity"/></svg></span>
+          <span class="rm-title">发布前检查</span>
+          <span class="rm-num blue">2/5</span>
+          <svg class="ic rm-chev"><use href="#i-chevron"/></svg>
+        </div>
+      </div>
+
+      <div class="sec-label">已置顶</div>
+      <div class="pin-item"><div class="t">opencode TUI 智能体团队插件</div><div class="s">opencode</div></div>
+      <div class="pin-item"><div class="t">公司vpn上传文件</div><div class="s">opencode</div></div>
+      <div class="pin-item active"><div class="t">团队任务测试</div><div class="s">opencode</div></div>
+    </div>
+  </div>
+
+</div>
+
+<div class="legend">
+  <span><i class="dot green"></i>待验收（绿色）</span>
+  <span><i class="dot amber"></i>待处理（黄色：计划/门禁/暂停）</span>
+  <span><i class="dot red"></i>阻塞（红色）</span>
+  <span><i class="dot blue"></i>进行中（蓝色）</span>
+</div>
+
+</body>
+</html>

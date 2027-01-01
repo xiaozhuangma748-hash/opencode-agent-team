@@ -167,7 +167,10 @@ describe("侧栏预览排版与重绘稳定性", () => {
 
   test("侧栏静态渲染不包含指针跟随层，设置页预览正常渲染", () => {
     const initSource = readFileSync(new URL("../gui/init.ts", import.meta.url), "utf8")
-    expect(initSource).not.toContain('at: "sidebar.section"')
+    // 左侧栏只挂载轻量提醒区（team-reminders），不再恢复旧的 Bots 风格团队分区。
+    expect(initSource).toContain('id: "team-reminders"')
+    expect(initSource).toContain('at: "sidebar.section"')
+    expect(initSource).not.toContain('id: "team-sidebar"')
 
     const sidebar = model.normalizeSidebarSettings({})
     const env = layouts.createSidebarEnv({ sidebar, preview: false, staticFaces: true })

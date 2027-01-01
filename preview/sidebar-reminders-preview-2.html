@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>左侧栏提醒区 · 方案二：看得清是哪个团队需要你</title>
+<style>
+  :root {
+    --page: #060606;
+    --card: #111111;
+    --side: #0f0f0f;
+    --line: #1e1e1e;
+    --text-strong: #ededed;
+    --text: #cfcfcf;
+    --muted: #8a8a8a;
+    --weak: #6b6b6b;
+    --green: #3ecf8e;
+    --amber: #f2b33d;
+    --red: #f06565;
+    --blue: #5b9bff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--page);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    padding: 28px 28px 36px;
+  }
+  .page-head { max-width: 1700px; margin: 0 0 22px; }
+  .page-head h1 { margin: 0 0 6px; font-size: 18px; font-weight: 600; color: var(--text-strong); letter-spacing: .2px; }
+  .page-head p { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.6; }
+  .grid { display: flex; gap: 18px; align-items: flex-start; overflow-x: auto; padding-bottom: 14px; }
+  .card {
+    flex: none; width: 306px; background: var(--card);
+    border: 1px solid var(--line); border-radius: 16px; padding: 14px 14px 16px;
+  }
+  .card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .tag {
+    font-size: 11px; font-weight: 600; letter-spacing: .3px; color: #b9b9b9;
+    background: #1d1d1d; border: 1px solid #292929; border-radius: 6px; padding: 2px 7px;
+  }
+  .card-head .name { font-size: 13.5px; font-weight: 600; color: var(--text-strong); }
+  .cap { font-size: 11.5px; line-height: 1.6; color: var(--muted); min-height: 54px; margin: 0 0 10px; }
+  .cap b { color: #c4c4c4; font-weight: 500; }
+
+  .side { background: var(--side); border: 1px solid #1b1b1b; border-radius: 12px; padding: 8px 6px 6px; overflow: hidden; }
+  .nav-item { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 8px; font-size: 14px; color: #c4c4c4; }
+  .nav-item .ic { width: 17px; height: 17px; color: #9a9a9a; }
+  .sec-label { padding: 12px 10px 6px; font-size: 12.5px; color: #7a7a7a; }
+  .pin-item { padding: 6px 10px; border-radius: 8px; }
+  .pin-item .t { font-size: 14px; color: #e2e2e2; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pin-item .s { font-size: 11px; color: #727272; margin-top: 2px; }
+  .pin-item.active { background: #292929; }
+  .ic { width: 16px; height: 16px; display: inline-block; flex: none; }
+
+  .rm { padding: 2px 4px 4px; }
+  .rm-hdr {
+    display: flex; align-items: center; gap: 6px; padding: 6px 8px 7px;
+    font-size: 11.5px; font-weight: 600; color: #808080; letter-spacing: .2px;
+  }
+  .rm-hdr .ic { width: 13px; height: 13px; color: #7a7a7a; }
+  .rm-hdr .rm-cnt { margin-left: auto; font-weight: 500; color: #6f6f6f; }
+
+  /* 通用：需要你的状态色 */
+  .c-amber { color: var(--amber); }
+  .c-green { color: var(--green); }
+  .c-red { color: var(--red); }
+  .c-blue { color: var(--blue); }
+
+  /* ---------- 方案 F：提醒卡片 + 进行中胶囊 ---------- */
+  .need-card {
+    display: flex; align-items: center; gap: 9px; padding: 8px 8px 8px 9px; margin-bottom: 6px;
+    border-radius: 11px; border: 1px solid transparent;
+  }
+  .need-card.amber { background: linear-gradient(135deg, rgba(242, 179, 61, .15), rgba(242, 179, 61, .05)); border-color: rgba(242, 179, 61, .28); }
+  .need-card.green { background: linear-gradient(135deg, rgba(62, 207, 142, .15), rgba(62, 207, 142, .05)); border-color: rgba(62, 207, 142, .28); }
+  .need-card.red { background: linear-gradient(135deg, rgba(240, 101, 101, .15), rgba(240, 101, 101, .05)); border-color: rgba(240, 101, 101, .28); }
+  .need-ico { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; flex: none; }
+  .need-ico .ic { width: 16px; height: 16px; }
+  .need-ico.amber { background: rgba(242, 179, 61, .18); color: var(--amber); }
+  .need-ico.green { background: rgba(62, 207, 142, .18); color: var(--green); }
+  .need-ico.red { background: rgba(240, 101, 101, .18); color: var(--red); }
+  .need-title { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; color: #f2f2f2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .need-state { font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+  .need-chev { width: 13px; height: 13px; color: #6f6f6f; }
+  .rm-chips { display: flex; align-items: center; gap: 8px; padding: 2px 2px 0; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px;
+    border-radius: 999px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+  }
+  .chip .ic { width: 13px; height: 13px; }
+  .chip.blue { color: var(--blue); background: rgba(91, 155, 255, .12); border: 1px solid rgba(91, 155, 255, .22); }
+  .chip .sub { font-weight: 500; opacity: .72; font-size: 11px; }
+  .chip-note { font-size: 11px; color: #6f6f6f; }
+
+  /* ---------- 方案 G：色条行 + 状态胶囊 ---------- */
+  .bar-row {
+    display: flex; align-items: center; gap: 9px; padding: 7px 8px 7px 9px; margin-bottom: 4px;
+    border-radius: 8px; background: rgba(255, 255, 255, .025); position: relative; overflow: hidden;
+  }
+  .bar-row::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--c); }
+  .bar-row.amber { --c: var(--amber); }
+  .bar-row.green { --c: var(--green); }
+  .bar-row.red { --c: var(--red); }
+  .bar-ico { width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; flex: none; background: rgba(255, 255, 255, .05); color: var(--c); }
+  .bar-ico .ic { width: 14px; height: 14px; }
+  .bar-title { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; color: #f0f0f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill {
+    font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px; white-space: nowrap;
+    background: rgba(255, 255, 255, .06); color: var(--c);
+  }
+  .pill.amber { background: rgba(242, 179, 61, .14); color: var(--amber); }
+  .pill.green { background: rgba(62, 207, 142, .14); color: var(--green); }
+  .pill.red { background: rgba(240, 101, 101, .14); color: var(--red); }
+  .run-line { display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: 8px; }
+  .run-line .bar-ico { background: rgba(91, 155, 255, .12); color: var(--blue); }
+  .run-line .bar-title { font-weight: 500; color: #cfcfcf; }
+  .run-num { font-size: 11px; color: var(--blue); font-variant-numeric: tabular-nums; }
+
+  /* ---------- 方案 H：团队名行 + 状态徽标（最少文字） ---------- */
+  .h-row { display: flex; align-items: center; gap: 9px; height: 34px; padding: 0 8px; border-radius: 9px; }
+  .h-row.acc { background: #1b1b1b; }
+  .h-tile { width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; flex: none; }
+  .h-tile .ic { width: 15px; height: 15px; }
+  .h-tile.green { background: rgba(62, 207, 142, .15); color: var(--green); }
+  .h-tile.amber { background: rgba(242, 179, 61, .14); color: var(--amber); }
+  .h-tile.blue  { background: rgba(91, 155, 255, .14); color: var(--blue); }
+  .h-title { flex: 1; min-width: 0; font-size: 13.5px; color: #dedede; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .h-row.acc .h-title { color: #f4f4f4; font-weight: 600; }
+  .h-badge { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+  .h-badge .ic { width: 11px; height: 11px; stroke-width: 2.4; }
+  .h-badge.amber { background: rgba(242, 179, 61, .18); color: var(--amber); }
+  .h-badge.green { background: rgba(62, 207, 142, .18); color: var(--green); }
+  .h-num { font-size: 11px; font-variant-numeric: tabular-nums; color: #8a8a8a; }
+  .h-chev { width: 13px; height: 13px; color: #5f5f5f; }
+
+  /* ---------- 方案 I：需要你操作卡（带快捷按钮） ---------- */
+  .act-card {
+    display: flex; align-items: center; gap: 10px; padding: 9px 9px 9px 10px; margin-bottom: 6px;
+    border-radius: 12px; border: 1px solid transparent;
+  }
+  .act-card.amber { background: linear-gradient(135deg, rgba(242, 179, 61, .16), rgba(242, 179, 61, .04)); border-color: rgba(242, 179, 61, .30); }
+  .act-card.green { background: linear-gradient(135deg, rgba(62, 207, 142, .16), rgba(62, 207, 142, .04)); border-color: rgba(62, 207, 142, .30); }
+  .act-card .lead { width: 28px; height: 28px; border-radius: 9px; flex: none; display: grid; place-items: center; }
+  .act-card .lead .ic { width: 16px; height: 16px; }
+  .act-card.amber .lead { background: rgba(242, 179, 61, .20); color: var(--amber); }
+  .act-card.green .lead { background: rgba(62, 207, 142, .20); color: var(--green); }
+  .act-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .act-title { font-size: 13.5px; font-weight: 600; color: #f4f4f4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .act-sub { font-size: 11px; white-space: nowrap; }
+  .act-card.amber .act-sub { color: var(--amber); }
+  .act-card.green .act-sub { color: var(--green); }
+  .act-go { width: 26px; height: 26px; border-radius: 50%; flex: none; display: grid; place-items: center; }
+  .act-go .ic { width: 14px; height: 14px; stroke-width: 2.4; }
+  .act-card.amber .act-go { background: var(--amber); color: #1c1403; }
+  .act-card.green .act-go { background: var(--green); color: #06160f; }
+
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 6px; font-size: 11.5px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .dot.green { background: var(--green); }
+  .dot.amber { background: var(--amber); }
+  .dot.blue { background: var(--blue); }
+  .dot.red { background: var(--red); }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 20h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 9.5V21h13V9.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m16.5 16.5 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 7v5l3.5 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-team" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M2.8 20c0-3.2 2.8-5.4 6.2-5.4s6.2 2.2 6.2 5.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="17.2" cy="9" r="2.4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M17 14.6c2.6.4 4.2 2.2 4.2 5.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m8 12.3 2.9 2.9 5.2-5.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 5 5L19 7.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 3.8 21.6 20H2.4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 9.6v4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="17" r="1" fill="currentColor"/></symbol>
+  <symbol id="i-circle-excl" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7.4v5.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="16.4" r="1" fill="currentColor"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l2.6-6.2 4.2 12.4L16.4 12H21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<div class="page-head">
+  <h1>左侧栏提醒区 · 方案二：一眼看出「哪个团队需要你」</h1>
+  <p>示例数据：<b style="color:#f2b33d;font-weight:500">登录接口重构</b> 计划待你审批 · <b style="color:#3ecf8e;font-weight:500">发布前检查</b> 待你验收 · <b style="color:#5b9bff;font-weight:500">团队任务测试</b> 进行中 2/5。四种方案都保留「需要你」团队的团队名与明显状态提示，进行中保持紧凑。</p>
+</div>
+
+<div class="grid">
+
+  <!-- 方案 F -->
+  <div class="card">
+    <div class="card-head"><span class="tag">方案 F</span><span class="name">提醒卡片 + 进行中胶囊</span></div>
+    <p class="cap">需要你的团队各占一张<b>淡色卡片</b>：图标 + 团队名 + 右侧状态文字（待你审批/待你验收）；进行中团队压缩成<b>一个蓝色胶囊</b>。</p>
+    <div class="side">
+      <div class="nav-item"><svg class="ic"><use href="#i-new"/></svg>新建会话</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-home"/></svg>主页</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-search"/></svg>搜索会话</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-clock"/></svg>自动化</div>
+
+      <div class="rm rm-f">
+        <div class="rm-hdr"><svg class="ic"><use href="#i-team"/></svg><span>智能体团队</span></div>
+        <div class="need-card amber">
+          <span class="need-ico amber"><svg class="ic"><use href="#i-warning"/></svg></span>
+          <span class="need-title">登录接口重构</span>
+          <span class="need-state c-amber">待你审批</span>
+          <svg class="ic need-chev"><use href="#i-chevron"/></svg>
+        </div>
+        <div class="need-card green">
+          <span class="need-ico green"><svg class="ic"><use href="#i-check-circle"/></svg></span>
+          <span class="need-title">发布前检查</span>
+          <span class="need-state c-green">待你验收</span>
+          <svg class="ic need-chev"><use href="#i-chevron"/></svg>
+        </div>
+        <div class="rm-chips">
+          <span class="chip blue"><svg class="ic"><use href="#i-activity"/></svg>2<span class="sub">/5</span></span>
+          <span class="chip-note">团队任务测试 进行中</span>
+        </div>
+      </div>
+
+      <div class="sec-label">已置顶</div>
+      <div class="pin-item"><div class="t">opencode TUI 智能体团队插件</div><div class="s">opencode</div></div>
+      <div class="pin-item active"><div class="t">登录接口重构</div><div class="s">opencode</div></div>
+    </div>
+  </div>
+
+  <!-- 方案 G -->
+  <div class="card">
+    <div class="card-head"><span class="tag">方案 G</span><span class="name">色条行 + 状态胶囊</span></div>
+    <p class="cap">无卡片底，左侧 <b>3px 竖色条</b> + 图标 + 团队名 + 右侧小胶囊（「待审批」/「待验收」）；进行中团队是弱化单行带 `2/5`。更轻，列表感更强。</p>
+    <div class="side">
+      <div class="nav-item"><svg class="ic"><use href="#i-new"/></svg>新建会话</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-home"/></svg>主页</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-search"/></svg>搜索会话</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-clock"/></svg>自动化</div>
+
+      <div class="rm rm-g">
+        <div class="rm-hdr"><svg class="ic"><use href="#i-team"/></svg><span>智能体团队</span></div>
+        <div class="bar-row amber">
+          <span class="bar-ico"><svg class="ic"><use href="#i-warning"/></svg></span>
+          <span class="bar-title">登录接口重构</span>
+          <span class="pill amber">待审批</span>
+          <svg class="ic need-chev"><use href="#i-chevron"/></svg>
+        </div>
+        <div class="bar-row green">
+          <span class="bar-ico"><svg class="ic"><use href="#i-check-circle"/></svg></span>
+          <span class="bar-title">发布前检查</span>
+          <span class="pill green">待验收</span>
+          <svg class="ic need-chev"><use href="#i-chevron"/></svg>
+        </div>
+        <div class="run-line">
+          <span class="bar-ico"><svg class="ic"><use href="#i-activity"/></svg></span>
+          <span class="bar-title">团队任务测试</span>
+          <span class="run-num">2/5</span>
+          <svg class="ic need-chev"><use href="#i-chevron"/></svg>
+        </div>
+      </div>
+
+      <div class="sec-label">已置顶</div>
+      <div class="pin-item"><div class="t">opencode TUI 智能体团队插件</div><div class="s">opencode</div></div>
+      <div class="pin-item active"><div class="t">登录接口重构</div><div class="s">opencode</div></div>
+    </div>
+  </div>
+
+  <!-- 方案 H -->
+  <div class="card">
+    <div class="card-head"><span class="tag">方案 H</span><span class="name">团队名行 + 状态徽标</span></div>
+    <p class="cap">每行 = 24px 图标块 + 团队名 + 右侧<b>圆形状态徽标</b>（黄 ! / 绿 ✓），没有状态文字；进行中行尾显示 `2/5`。文字最少但能看清团队。</p>
+    <div class="side">
+      <div class="nav-item"><svg class="ic"><use href="#i-new"/></svg>新建会话</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-home"/></svg>主页</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-search"/></svg>搜索会话</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-clock"/></svg>自动化</div>
+
+      <div class="rm rm-h">
+        <div class="rm-hdr"><svg class="ic"><use href="#i-team"/></svg><span>智能体团队</span></div>
+        <div class="h-row acc">
+          <span class="h-tile green"><svg class="ic"><use href="#i-check-circle"/></svg></span>
+          <span class="h-title">发布前检查</span>
+          <span class="h-badge green"><svg class="ic"><use href="#i-check"/></svg></span>
+          <svg class="ic h-chev"><use href="#i-chevron"/></svg>
+        </div>
+        <div class="h-row">
+          <span class="h-tile amber"><svg class="ic"><use href="#i-warning"/></svg></span>
+          <span class="h-title">登录接口重构</span>
+          <span class="h-badge amber"><svg class="ic"><use href="#i-warning"/></svg></span>
+          <svg class="ic h-chev"><use href="#i-chevron"/></svg>
+        </div>
+        <div class="h-row">
+          <span class="h-tile blue"><svg class="ic"><use href="#i-activity"/></svg></span>
+          <span class="h-title">团队任务测试</span>
+          <span class="h-num">2/5</span>
+          <svg class="ic h-chev"><use href="#i-chevron"/></svg>
+        </div>
+      </div>
+
+      <div class="sec-label">已置顶</div>
+      <div class="pin-item"><div class="t">opencode TUI 智能体团队插件</div><div class="s">opencode</div></div>
+      <div class="pin-item active"><div class="t">登录接口重构</div><div class="s">opencode</div></div>
+    </div>
+  </div>
+
+  <!-- 方案 I -->
+  <div class="card">
+    <div class="card-head"><span class="tag">方案 I</span><span class="name">需要你操作卡（带快捷按钮）</span></div>
+    <p class="cap">需要你的团队做成<b>带快捷动作按钮</b>的卡片：图标 + 团队名 + 一行小字状态 + 右侧圆形 ✓ 按钮；进行中团队压缩成蓝色胶囊。</p>
+    <div class="side">
+      <div class="nav-item"><svg class="ic"><use href="#i-new"/></svg>新建会话</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-home"/></svg>主页</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-search"/></svg>搜索会话</div>
+      <div class="nav-item"><svg class="ic"><use href="#i-clock"/></svg>自动化</div>
+
+      <div class="rm rm-i">
+        <div class="rm-hdr"><svg class="ic"><use href="#i-team"/></svg><span>智能体团队</span></div>
+        <div class="act-card amber">
+          <span class="lead"><svg class="ic"><use href="#i-warning"/></svg></span>
+          <span class="act-main">
+            <span class="act-title">登录接口重构</span>
+            <span class="act-sub">计划待你审批 · 1 项</span>
+          </span>
+          <span class="act-go"><svg class="ic"><use href="#i-check"/></svg></span>
+        </div>
+        <div class="act-card green">
+          <span class="lead"><svg class="ic"><use href="#i-check-circle"/></svg></span>
+          <span class="act-main">
+            <span class="act-title">发布前检查</span>
+            <span class="act-sub">待你接受交付</span>
+          </span>
+          <span class="act-go"><svg class="ic"><use href="#i-check"/></svg></span>
+        </div>
+        <div class="rm-chips">
+          <span class="chip blue"><svg class="ic"><use href="#i-activity"/></svg>2<span class="sub">/5</span></span>
+          <span class="chip-note">团队任务测试 进行中</span>
+        </div>
+      </div>
+
+      <div class="sec-label">已置顶</div>
+      <div class="pin-item"><div class="t">opencode TUI 智能体团队插件</div><div class="s">opencode</div></div>
+      <div class="pin-item active"><div class="t">登录接口重构</div><div class="s">opencode</div></div>
+    </div>
+  </div>
+
+</div>
+
+<div class="legend">
+  <span><i class="dot green"></i>待你验收</span>
+  <span><i class="dot amber"></i>待你审批 / 待确认高风险任务</span>
+  <span><i class="dot red"></i>已阻塞</span>
+  <span><i class="dot blue"></i>进行中</span>
+</div>
+
+</body>
+</html>

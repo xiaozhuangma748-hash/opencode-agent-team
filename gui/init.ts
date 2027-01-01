@@ -28,9 +28,18 @@ function loadAvatarEngine() {
     return null
   }
 }
+function loadSidebarRemindersUI() {
+  if (typeof require !== "function") return null
+  try {
+    return require("./sidebar-reminders.ts")
+  } catch (_) {
+    return null
+  }
+}
 const sidebarUI = loadSidebarUI()
 const sidebarSettingsUI = loadSidebarSettingsUI()
 const avatarEngine = loadAvatarEngine()
+const sidebarRemindersUI = loadSidebarRemindersUI()
 
 const POLL_SECONDS = 2
 const WANTED_TTL = 20000
@@ -872,6 +881,7 @@ export default plugin.defineWindow((ctx) => {
   // 侧栏摘要缓存与“需要你”审批提示（仅本窗口内存，不持久化）。
   const sidebarTeamsState = { list: [], signature: "" }
   const approvalSeen = new Set()
+  const acceptanceSeen = new Set()
 
   function notifyApprovalToast(title, message) {
     // 宿主 Toast 契约：位置参数 Toast.Info(title, description)，提示正文包含团队名。
@@ -919,6 +929,26 @@ export default plugin.defineWindow((ctx) => {
       if (current.get(teamId) !== key) approvalSeen.delete(key)
     }
     for (const key of active) approvalSeen.add(key)
+  }
+
+  // 团队新进入“待最终验收”时弹一次 Toast（离开待验收后清除，下次再进入可重新提醒）；
+  // 侧栏收起或用户不在该会话时也不会漏掉交付提醒。
+  function checkAcceptanceToasts(teams) {
+    const active = new Set()
+    for (const team of teams) {
+      if (!team || !team.id) continue
+      const needs = team.needs && typeof team.needs === "object" ? team.needs : {}
+      const awaiting = team.status === "awaiting_acceptance" || needs.awaitingAcceptance === true
+      if (!awaiting) continue
+      active.add(team.id)
+      if (acceptanceSeen.has(team.id)) continue
+      const title = team.title || "智能体团队"
+      notifyApprovalToast("团队待你接受交付", `${title}：任务已全部完成，点击左侧栏或打开团队面板接受交付`)
+    }
+    for (const id of [...acceptanceSeen]) {
+      if (!active.has(id)) acceptanceSeen.delete(id)
+    }
+    for (const id of active) acceptanceSeen.add(id)
   }
 
   // ---------- 改派角色对话框（自定义 team-reassign modal） ----------
@@ -1386,6 +1416,7 @@ export default plugin.defineWindow((ctx) => {
           sidebarTeamsState.list = teams
           sidebarTeamsState.signature = signature
           checkApprovalToasts(teams)
+          checkAcceptanceToasts(teams)
           changed.Fire()
         }
       } catch (error) {
@@ -1433,6 +1464,20 @@ export default plugin.defineWindow((ctx) => {
       openSession(sessionID)
     }
     scheduleFetch(sessionID, true)
+  }
+
+  // 左侧栏提醒区点击：待验收/待处理先切到该团队根会话再打开团队面板（直接看到最终报告/审批入口）；
+  // 进行中只打开团队面板，不打断当前聊天。
+  function openTeamFromReminder(item) {
+    if (!item) return
+    const root = item.rootSessionID || item.teamID
+    if (!root) return
+    if (item.kind === "acceptance" || item.kind === "attention") {
+      openSession(root)
+      openTeamPanel(root)
+      return
+    }
+    openTeamPanel(root)
   }
 
   let teamPanelContribution = null
@@ -2584,9 +2629,10 @@ export default plugin.defineWindow((ctx) => {
     )
   }
 
-  function dot(color, size) {
+  // dot 可带宿主 loop 动画（仅 in-flow 节点允许，见 member-scenes.ts 约束）。
+  function dot(color, size, loop) {
     const s = size || 6
-    return ui.box({ w: s, h: s, radius: Math.round(s / 2), fill: color, shrink: false })
+    return ui.box({ w: s, h: s, radius: Math.round(s / 2), fill: color, shrink: false, ...(loop ? { loop } : {}) })
   }
 
   function metricBox(label, value, key) {
@@ -3388,6 +3434,13 @@ export default plugin.defineWindow((ctx) => {
               ? "text-interactive"
               : "text-faint"
     const typeLabel = task.mode === "read" ? "只读" : task.role === "docs" ? "文档" : ownerMeta.label
+    // 卡片状态点动效：审查/返工缓慢脉动，阻塞红色快闪（in-flow 节点，符合 loop 约束）。
+    const statusDotLoop =
+      task.status === "review" || task.status === "rework"
+        ? "blink:0.9:0.3"
+        : task.status === "blocked"
+          ? "blink:0.7:0.25"
+          : undefined
     const deps = (task.blockedBy || []).map((id) => {
       const dep = (team.tasks || []).find((item) => item.id === id)
       const depState = dep ? TASK_STATUS[dep.status]?.short || dep.status : ""
@@ -3398,6 +3451,15 @@ export default plugin.defineWindow((ctx) => {
     const passedEvidence = evidence.filter((item) => item && item.status === "passed").length
     const passVerdicts = verdicts.filter((item) => item && item.decision === "pass").length
     const failVerdicts = verdicts.filter((item) => item && item.decision === "fail").length
+    // 证据进度条：按已通过证据占比填充；进行中/返工呼吸、审查慢脉动，无证据时做不定长活动条。
+    const evidencePct = evidence.length ? Math.round((passedEvidence / evidence.length) * 100) : -1
+    const progressPreset = {
+      in_progress: { width: evidencePct >= 0 ? Math.max(6, evidencePct) : 22, fill: "accent", loop: "blink:1.4:0.55" },
+      rework: { width: evidencePct >= 0 ? Math.max(6, evidencePct) : 22, fill: "status-warning", loop: "blink:1.4:0.55" },
+      review: { width: evidencePct >= 0 ? Math.max(6, evidencePct) : 40, fill: "status-warning", loop: "blink:1.8:0.45" },
+      blocked: { width: evidencePct >= 0 ? Math.max(6, evidencePct) : 30, fill: "status-danger" },
+      done: evidencePct >= 0 ? { width: evidencePct, fill: "status-success" } : undefined,
+    }[task.status]
     const evidenceBits = []
     if (evidence.length) evidenceBits.push(`证据 ${passedEvidence}/${evidence.length}`)
     if (verdicts.length) evidenceBits.push(`审查 ${passVerdicts}过/${failVerdicts}返工`)
@@ -3553,7 +3615,7 @@ export default plugin.defineWindow((ctx) => {
       ui.row({ key: "top", gap: 6, align: "center", w: "full" }, [
         ui.text(typeLabel, { size: 11, color: "text-faint" }),
         ui.box({ grow: 1 }),
-        dot(statusColor, 6),
+        dot(statusColor, 6, statusDotLoop),
         ui.text(st.label, { size: 11, color: "text-weak", weight: "regular", shrink: false }),
       ]),
       ui.text(task.title || "", {
@@ -3565,7 +3627,7 @@ export default plugin.defineWindow((ctx) => {
         maxLines: compact ? 2 : 3,
       }),
       ...(task.requiresApproval && !task.gateApproved && task.status !== "done" && task.status !== "cancelled"
-        ? [ui.text("需人工确认后派发", { key: "gate-note", size: 11, color: "status-warning" })]
+        ? [ui.text("需人工确认后派发", { key: "gate-note", size: 11, color: "status-warning", loop: "blink:1.2:0.4" })]
         : []),
       ui.text(`${ownerMeta.label} · 审查 ${reviewerMeta.label}`, {
         key: "roles",
@@ -3645,6 +3707,23 @@ export default plugin.defineWindow((ctx) => {
             ui.text(
               `${task.cancelReason ? `取消原因：${task.cancelReason}` : "任务已取消"}${task.cancelAt ? ` · ${fmtTime(task.cancelAt)}` : ""}`,
               { key: "cancel-info", size: 11, color: "text-faint", wrap: true, maxLines: 2 },
+            ),
+          ]
+        : []),
+      ...(progressPreset
+        ? [
+            ui.row(
+              { key: "task-progress", w: "full", h: 4, radius: 2, fill: "surface-3", gap: 0, align: "center", shrink: false },
+              [
+                ui.box({
+                  key: "task-progress-fill",
+                  w: `${progressPreset.width}%`,
+                  h: 4,
+                  radius: 2,
+                  fill: progressPreset.fill,
+                  ...(progressPreset.loop ? { loop: progressPreset.loop } : {}),
+                }),
+              ],
             ),
           ]
         : []),
@@ -5289,7 +5368,22 @@ export default plugin.defineWindow((ctx) => {
 
   // ---------- contributions ----------
 
-  // 左侧栏不再挂载智能体团队分区：团队状态、成员与审批全部在右侧「团队」面板呈现。
+  // 左侧栏“智能体团队”提醒区：只读小区域（待验收/待处理/进行中），空时整块隐藏；
+  // order 0 让它在 sidebar.section 中尽量靠前（是否位于宿主置顶区之上由宿主排序决定）。
+  ctx.AddSlot({
+    id: "team-reminders",
+    at: "sidebar.section",
+    order: 0,
+    render: (view) => {
+      if (typeof sidebarRemindersUI?.renderTeamReminders !== "function") return null
+      const s = normalizeGuiSettings(settingsState.data)
+      return sidebarRemindersUI.renderTeamReminders(view, {
+        teams: sidebarTeamsState.list,
+        memberAvatars: s.memberAvatars,
+        onOpen: openTeamFromReminder,
+      })
+    },
+  })
 
   teamModeSlot = ctx.AddSlot({
     id: "team-mode-toggle",
