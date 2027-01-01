@@ -13,12 +13,14 @@ mock.module("@opencode/ui", () => {
     frame: node("frame"),
     image: node("image"),
     text: (text: any, props: any = {}) => ({ kind: "text", text, props, children: [] }),
+    shimmer: (text: any, props: any = {}) => ({ kind: "shimmer", text, props, children: [] }),
     icon: (name: any, props: any = {}) => ({ kind: "icon", text: name, props, children: [] }),
   }
   return { ...api, default: api }
 })
 
 const remindersUI = await import("../gui/sidebar-reminders.ts")
+const uiStub: any = await import("@opencode/ui")
 const { buildTeamReminders, buildReminderChips, renderTeamReminders, reminderSignature } = remindersUI
 
 const ROOT = "ses_root"
@@ -448,7 +450,18 @@ describe("sidebar-reminders: renderTeamReminders 渲染（方案 I）", () => {
     expect(runChip.props).toMatchObject({ fill: "status-info-bg", role: "button", cursor: "pointer" })
     expect(runChip.children.map((c: any) => `${c.kind}:${c.text}`)).toEqual(["icon:activity", "text:2/2"])
     expect(runChip.children[1].props).toMatchObject({ key: "count", tabular: true, color: "status-info" })
-    expect(runRow.children[1]).toMatchObject({ kind: "text", text: "进行队 进行中", props: { key: "names" } })
+    // 进行中团队名文字用宿主原生 ui.shimmer 流光，布局属性保持不变。
+    const runNames = runRow.children[1]
+    expect(runNames).toMatchObject({ kind: "shimmer", text: "进行队 进行中" })
+    expect(runNames.props).toMatchObject({
+      key: "names",
+      size: 11,
+      color: "text-weaker",
+      grow: 1,
+      minW: 0,
+      noWrap: true,
+      truncate: true,
+    })
 
     // 点击：两张卡片 + 进行中胶囊，回调对应条目。
     expect(handlers).toHaveLength(3)
@@ -473,6 +486,25 @@ describe("sidebar-reminders: renderTeamReminders 渲染（方案 I）", () => {
     expect(lead.kind).toBe("box")
     expect(lead.props.key).toBe("avatar-fallback")
     expect(lead.children[0]).toMatchObject({ kind: "icon", text: "team", props: { color: "status-success" } })
+  })
+
+  test("宿主缺少 ui.shimmer 时进行中团队名安全降级为 ui.text 并保留颜色与截断属性", () => {
+    const api = uiStub.default ?? uiStub
+    const saved = api.shimmer
+    delete api.shimmer
+    try {
+      const { view } = makeView()
+      const tree: any = renderTeamReminders(view, {
+        teams: [team("run", { title: "进行队" })] as any,
+        memberAvatars: AVATARS,
+      })
+      const runRow = walk(tree).find((n) => n.props?.key === "reminder-running")
+      const names = runRow.children[1]
+      expect(names).toMatchObject({ kind: "text", text: "进行队 进行中" })
+      expect(names.props).toMatchObject({ key: "names", size: 11, color: "text-weaker", grow: 1, minW: 0, noWrap: true, truncate: true })
+    } finally {
+      api.shimmer = saved
+    }
   })
 
   test("版本签名随条目、运行数与责任成员头像变化；更新时间变化不触发重绘", () => {
@@ -631,7 +663,7 @@ function makeGui(initialTeams: any[] = []): ReminderHarness {
   const pluginMock = { defineWindow: (setup: (c: any) => void) => ({ setup }) }
   const uiMock = new Proxy({}, {
     get: (_t, name: string) => (first: any, ...rest: any[]) =>
-      name === "text" || name === "icon"
+      name === "text" || name === "icon" || name === "shimmer"
         ? { kind: name, text: first, props: rest[0] || {}, children: rest.slice(1).flat() }
         : { kind: name, props: first || {}, children: rest.flat() },
   })

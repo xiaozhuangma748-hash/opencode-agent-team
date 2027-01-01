@@ -300,6 +300,13 @@ function pressHandler(view: any, fn: () => void): unknown {
   return typeof view?.Handler === "function" ? view.Handler(fn) : fn
 }
 
+/** 进行中团队名文字：优先用宿主原生 ui.shimmer 流光，缺失时安全降级为普通 ui.text（属性不变）。 */
+function shimmerText(content: string, props: Record<string, unknown>): unknown {
+  const shimmerFn = (ui as any)?.shimmer
+  if (typeof shimmerFn === "function") return shimmerFn.call(ui, content, props)
+  return ui.text(content, props)
+}
+
 /** 需要你操作卡：成员头像 logo + 团队名 + 短状态文案 + 右侧圆形 ✓（点击打开团队面板）。 */
 function renderNeedCard(view: any, item: TeamReminderItem, onOpen?: (item: TeamReminderItem) => void): unknown {
   const tone = toneOf(item.dot)
@@ -416,7 +423,16 @@ function renderRunningRow(view: any, chip: TeamReminderChip, onOpen?: (item: Tea
   const names = `${chip.items.map((item) => item.title).join("、")} 进行中`
   return ui.row({ key: "reminder-running", w: "full", px: 0, pt: 1, gap: 7, align: "center" }, [
     chipNode,
-    ui.text(names, { key: "names", size: 11, color: "text-weaker", grow: 1, minW: 0, noWrap: true, truncate: true }),
+    // 进行中团队名文字带宿主原生流光动效（ui.shimmer），无 shimmer 的宿主自动降级为普通文本。
+    shimmerText(names, {
+      key: "names",
+      size: 11,
+      color: "text-weaker",
+      grow: 1,
+      minW: 0,
+      noWrap: true,
+      truncate: true,
+    }),
   ])
 }
 
