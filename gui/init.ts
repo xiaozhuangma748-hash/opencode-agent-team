@@ -723,8 +723,9 @@ const ACTIVITY_FLOW_HEIGHT = ACTIVITY_FLOW_LAYERS.reduce((sum, layer) => sum + l
 
 // 组级连续流光：pinned 轨道与活动行 gutter 同列（left:5、w:12、align:center），
 // 从组内第一个圆点中心（top:bodyPt+槽中心6=10）连续向下流到最后一个圆点中心（bottom:lastH-6）。
-// 唯一 in-flow 流光容器带唯一 slide 正 dy 从顶边进入并滑出底边，clip 保证不越过组边界，
-// loop 只加在 in-flow 容器上，绝不挂在 pin 节点或 ui.image 上。
+// 宿主 UI 契约只支持 ui.box/ui.frame/ui.shader/ui.canvas 上的 loop（ui.col 无 loop），
+// 因此三层柔光层各自作为 in-flow ui.box 携带相同 slide 正 dy，从各自自然位置同步下滑，
+// 相对间距不变，形成整体「亮核 + 拖尾」向下滑过整条竖线；容器 col 与 pin 节点均不带 loop。
 function activityGroupFlowOverlay(groupKey, heights) {
   const totalH = heights.reduce((sum, h) => sum + h, 0)
   const lastH = heights[heights.length - 1] || 28 + ACTIVITY_ROW_PAD_Y
@@ -732,6 +733,7 @@ function activityGroupFlowOverlay(groupKey, heights) {
   const flowDy = spanH + ACTIVITY_FLOW_HEIGHT
   // 放慢到约原来一半速度：每 30px 约 1 秒，下限 3 秒、上限放宽到 12 秒。
   const seconds = Math.max(3, Math.min(12, Math.round((flowDy / 30) * 10) / 10))
+  const loop = `slide:${seconds}:0:${flowDy}`
   return ui.col(
     {
       key: `activity-flow-track:${groupKey}`,
@@ -755,7 +757,6 @@ function activityGroupFlowOverlay(groupKey, heights) {
           justify: "start",
           gap: 0,
           shrink: false,
-          loop: `slide:${seconds}:0:${flowDy}`,
         },
         ACTIVITY_FLOW_LAYERS.map((layer) =>
           ui.box({
@@ -764,6 +765,7 @@ function activityGroupFlowOverlay(groupKey, heights) {
             fill: ACTIVITY_FLOW_COLOR,
             opacity: layer.opacity,
             shrink: false,
+            loop,
             ...(layer.key === "core" ? { radius: 1 } : {}),
           }),
         ),

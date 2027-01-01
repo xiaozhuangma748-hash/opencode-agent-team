@@ -544,23 +544,26 @@ describe("qa-messages-activity-redesign: 最近动态紧凑时间线与元信息
     expect(byKey(tree, `activity-group-body:${groupKey}`).props.pt).toBe(4)
     expect(track.props.loop).toBeUndefined()
     expect(track.children).toEqual([flow])
-    // 唯一 in-flow 流光容器（非 image、非 pin）承载唯一 slide loop。
-    expect(flow.kind).not.toBe("image")
+    // 宿主 ui.col 无 loop 契约：容器不带 loop，三层柔光层各自作为 in-flow ui.box 带相同 slide loop。
+    expect(flow.kind).toBe("col")
     expect(flow.props.pin).toBeUndefined()
     expect(flow.props).toMatchObject({ key: `activity-flow:${groupKey}`, w: 1, align: "center", shrink: false })
-    expect(flow.props.loop).toMatch(/^slide:\d+(\.\d+)?:0:\d+$/)
-    const parts = String(flow.props.loop).split(":")
-    const seconds = Number(parts[1])
-    const dy = Number(parts[3])
+    expect(flow.props.loop).toBeUndefined()
     // 光团由多层同色柔光自下而上叠加：亮核（不透明）+ 中层 + 渐隐拖尾。
     const layers = flow.children
     expect(layers.length).toBeGreaterThanOrEqual(3)
+    const layerLoops: string[] = []
     for (const layer of layers) {
       expect(layer).toMatchObject({ kind: "box" })
       expect(layer.props).toMatchObject({ w: 1, fill: "#86efac", shrink: false })
-      expect(layer.props.loop).toBeUndefined()
+      expect(layer.props.loop).toMatch(/^slide:\d+(\.\d+)?:0:\d+$/)
       expect(layer.props.pin).toBeUndefined()
+      layerLoops.push(String(layer.props.loop))
     }
+    expect(new Set(layerLoops).size).toBe(1)
+    const parts = String(layerLoops[0]).split(":")
+    const seconds = Number(parts[1])
+    const dy = Number(parts[3])
     const opacities = layers.map((layer: any) => Number(layer.props.opacity))
     const heights = layers.map((layer: any) => Number(layer.props.h))
     expect(new Set(opacities).size).toBeGreaterThanOrEqual(2)
