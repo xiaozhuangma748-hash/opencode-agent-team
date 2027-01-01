@@ -201,7 +201,7 @@ const expand = (tree: any, id: string) => {
 const textOf = (node: any) => (walk(node).filter((n) => n.kind === "text").map((n) => n.text)).join(" ")
 
 describe("qa-messages-activity-redesign: 团队消息紧凑卡片排版", () => {
-  test("每条消息渲染方向/角色/任务标签/右侧时间，已投递不显示 badge，正文独立内容区 maxLines 3", async () => {
+  test("每条消息渲染角色色点/方向/右侧时间，已投递不显示 badge，折叠时正文单行摘要可展开全文", async () => {
     const messages = [
       {
         id: "m-delivered",
@@ -233,59 +233,66 @@ describe("qa-messages-activity-redesign: 团队消息紧凑卡片排版", () => 
     expand(tree, "团队消息")
     tree = gui.renderPanel({ sessionId: ROOT })
     const body = byKey(tree, "messages-body")
-    expect(body.props).toMatchObject({ gap: 8, w: "full" })
+    expect(body.props).toMatchObject({ gap: 6, w: "full" })
     expect(body.children.length).toBe(2)
     expect(byKey(tree, "section-body:messages").props.px).toBe(5)
 
-    // 最新消息在前（逆序），每条保持 12px 对齐槽 + 卡片
+    // 最新消息在前（逆序）：每条为独立卡片（色点 + 方向 + 时间 + 单行摘要/全文）
     const first = body.children[0]
-    expect(first.props).toMatchObject({ gap: 6, align: "start", w: "full" })
-    expect(first.children[0].props).toMatchObject({ w: 12, h: 12, align: "center", justify: "center", shrink: false })
-    expect(first.children[0].children[0].props).toMatchObject({ w: 6, h: 6, radius: 3 })
-    const card = first.children[1]
-    expect(card.props).toMatchObject({
-      key: "message-card:m-long",
-      grow: 1,
-      shrink: true,
-      minW: 0,
-      radius: 6,
+    expect(first.props).toMatchObject({
+      key: "message:m-long",
+      gap: 4,
+      w: "full",
+      radius: 8,
       fill: "surface-1",
       border: "border-weak",
       borderWidth: 1,
-      px: 6,
-      py: 5,
-      gap: 5,
+      px: 8,
+      py: 6,
     })
-    const head = card.children[0]
+    const head = first.children[0]
     expect(head.props.key).toBe("message-head:m-long")
     expect(head.props.align).toBe("center")
-    expect(head.children.slice(0, 3).map((n: any) => n.text || n.kind)).toEqual(["负责人", "→", "前端 #t2"])
+    expect(head.children[0].kind).toBe("box")
+    expect(head.children[0].props.fill).toBe("accent")
+    expect(head.children.slice(1, 3).map((n: any) => n.text)).toEqual(["负责人", "→ 前端 #t2"])
     expect(head.children[3].kind).toBe("box")
-    expect(head.children.at(-1).props).toMatchObject({ size: 11, tabular: true, shrink: false })
-    expect(head.children.at(-1).text).toMatch(/^\d{2}:\d{2}$/)
+    expect(head.children[4].props).toMatchObject({ size: 11, tabular: true, shrink: false })
+    expect(head.children[4].text).toMatch(/^\d{2}:\d{2}$/)
+    expect(head.children.at(-1).text).toBe("chevron-right")
     expect(walk(head).filter((n) => n.kind === "badge").length).toBe(0)
 
-    const content = card.children[1]
-    expect(content.props).toMatchObject({
-      key: "message-content:m-long",
-      gap: 6,
-      align: "start",
-      w: "full",
-      radius: 4,
-      fill: "surface-2",
+    // 折叠态：单行摘要（160 字截断），点击头部行展开全文
+    const summary = first.children[1]
+    expect(summary.props).toMatchObject({
+      key: "message-sum:m-long",
+      size: 12,
+      color: "text-weak",
+      noWrap: true,
+      truncate: true,
     })
-    expect(content.children[0].props).toMatchObject({ key: "message-accent:m-long", w: 2, h: 14, radius: 1 })
-    const contentText = content.children[1]
-    expect(contentText.props).toMatchObject({ size: 12, color: "text-weak", wrap: true, maxLines: 3, grow: 1, shrink: true, minW: 0 })
-    expect(contentText.text.length).toBeLessThanOrEqual(201)
-    expect(contentText.text.endsWith("…")).toBe(true)
+    expect(summary.text.length).toBeLessThanOrEqual(161)
+    expect(summary.text.endsWith("…")).toBe(true)
+    head.props.onPress()
+    const expandedTree = gui.renderPanel({ sessionId: ROOT })
+    const expandedBody = byKey(expandedTree, "messages-body")
+    const expandedCard = expandedBody.children[0]
+    const full = expandedCard.children[1]
+    expect(full.props).toMatchObject({ key: "message-full:m-long", size: 12, color: "text-weak", wrap: true, maxLines: 12 })
+    expect(full.text.length).toBe(360)
+    expect(full.text.endsWith("长正文")).toBe(true)
+    expect(expandedCard.children[0].props.label).toBe("收起消息全文")
+    expandedCard.children[0].props.onPress()
+    expect(byKey(gui.renderPanel({ sessionId: ROOT }), "messages-body").children[0].children[1].props.key).toBe("message-sum:m-long")
 
     // 第二条消息的方向角色与时间同样独立成行，已投递无空 badge
     const second = body.children[1]
-    const secondHead = second.children[1].children[0]
+    const secondHead = second.children[0]
     expect(secondHead.props.key).toBe("message-head:m-delivered")
-    expect(secondHead.children.slice(0, 3).map((n: any) => n.text || n.kind)).toEqual(["后端 #t1", "→", "负责人"])
-    expect(secondHead.children.at(-1).text).toMatch(/^\d{2}:\d{2}$/)
+    expect(secondHead.children[1].text).toBe("后端 #t1")
+    expect(secondHead.children[2].text).toBe("→ 负责人")
+    expect(secondHead.children[4].text).toMatch(/^\d{2}:\d{2}$/)
+    expect(secondHead.children.at(-1).text).toBe("chevron-right")
     expect(walk(second).filter((n) => n.kind === "badge").length).toBe(0)
     expect(byText(second, "后端已完成任务一的实现并提交证据").length).toBe(1)
   })
@@ -326,7 +333,7 @@ describe("qa-messages-activity-redesign: 团队消息紧凑卡片排版", () => 
     expand(tree, "团队消息")
     tree = gui.renderPanel({ sessionId: ROOT })
 
-    const byMsgId = (id: string) => byKey(tree, `message-card:${id}`)
+    const byMsgId = (id: string) => byKey(tree, `message:${id}`)
     const badges = (node: any) => walk(node).filter((n) => n.kind === "badge")
 
     expect(badges(byMsgId("m-pending")).map((n) => n.props.text)).toEqual(["待投递"])
@@ -336,10 +343,27 @@ describe("qa-messages-activity-redesign: 团队消息紧凑卡片排版", () => 
     expect(badges(byMsgId("m-stopped")).map((n) => n.props.text)).toEqual(["已停止"])
     expect(badges(byMsgId("m-stopped"))[0].props.variant).toBe("subtle")
 
+    // 未送达（失败/待投递）卡片红描边，已停止不高亮
+    expect(byMsgId("m-pending").props.border).toBe("status-danger")
+    expect(byMsgId("m-failed").props.border).toBe("status-danger")
+    expect(byMsgId("m-stopped").props.border).toBe("border-weak")
+
     const stop = byKey(tree, "stop:m-stopped")
     expect(stop.text).toBe("停止原因：成员会话已停用")
     expect(stop.props).toMatchObject({ size: 11, color: "text-faint", wrap: true, maxLines: 2 })
     expect(byMsgId("m-stopped").children.at(-1)).toBe(stop)
+
+    // 消息全文按消息键保留：点击头部行展开，重渲染不丢；再点收起恢复单行摘要
+    const pendingHead = byMsgId("m-pending").children[0]
+    expect(pendingHead.props.label).toBe("展开消息全文")
+    pendingHead.props.onPress()
+    let expanded = gui.renderPanel({ sessionId: ROOT })
+    const expandedPending = byKey(expanded, "message:m-pending")
+    expect(byKey(expanded, "message-full:m-pending").text).toBe("待投递的消息正文")
+    expect(expandedPending.children[0].props.label).toBe("收起消息全文")
+    expandedPending.children[0].props.onPress()
+    tree = gui.renderPanel({ sessionId: ROOT })
+    expect(byKey(tree, "message-sum:m-pending").text).toBe("待投递的消息正文")
 
     // 状态保留：再次渲染仍展开，收起后隐藏正文
     expect(byKey(gui.renderPanel({ sessionId: ROOT }), "messages-body")).toBeTruthy()

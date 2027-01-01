@@ -882,6 +882,8 @@ export default plugin.defineWindow((ctx) => {
   const sidebarTeamsState = { list: [], signature: "" }
   const approvalSeen = new Set()
   const acceptanceSeen = new Set()
+  // 团队消息「展开全文」的消息键（仅本窗口内存，不持久化）。
+  const expandedMessages = new Set()
 
   function notifyApprovalToast(title, message) {
     // 宿主 Toast 契约：位置参数 Toast.Info(title, description)，提示正文包含团队名。
@@ -3824,6 +3826,16 @@ export default plugin.defineWindow((ctx) => {
     ])
   }
 
+  // 消息发送者的角色色点：负责人用 accent，成员用成员头像设置的角色色（hex），未知回退灰。
+  function messageDotColor(roleId) {
+    const key = String(roleId || "").toLowerCase()
+    if (!key || key === "lead" || key === "owner") return "accent"
+    const s = normalizeGuiSettings(settingsState.data)
+    const hex = s.memberAvatars?.[key]?.color
+    if (/^#[0-9a-fA-F]{6}$/.test(String(hex))) return hex
+    return DEFAULT_ROLE_AVATARS_GUI[key]?.color || "text-faint"
+  }
+
   function messageRoleLabel(roleId, taskID, entry) {
     const id = String(roleId || "")
     const label = id === "lead" ? "负责人" : roleMeta(id, entry).label
@@ -3854,37 +3866,63 @@ export default plugin.defineWindow((ctx) => {
   function renderMessagesSection(view, team, limit, entry, sectionSessionID) {
     const all = Array.isArray(team?.messages) ? team.messages : []
     const items = all.slice(-Math.max(1, Number(limit) || 5)).reverse()
-    const hint = all.length
+    const attention = items.filter((message) => {
+      const state = messageDeliveryState(team, message).key
+      return state === "failed" || state === "pending"
+    }).length
+    const baseHint = all.length
       ? all.length > items.length ? `最近 ${items.length} / ${all.length} 条` : `共 ${items.length} 条`
       : "暂无消息"
+    const hint = all.length && attention ? `${baseHint} · ${attention} 条未送达` : baseHint
     const body = all.length
       ? ui.col(
-          { key: "messages-body", gap: 8, w: "full" },
+          { key: "messages-body", gap: 6, w: "full" },
           items.map((message, index) => {
             const raw = String(message?.text || "")
-            const text = raw.length > 200 ? `${raw.slice(0, 200)}…` : raw
+            const summary = raw.length > 160 ? `${raw.slice(0, 160)}…` : raw
+            const expandedText = raw.length > 600 ? `${raw.slice(0, 600)}…` : raw
             const delivery = messageDeliveryState(team, message)
+            const needsCare = delivery.key === "failed" || delivery.key === "pending"
             const from = messageRoleLabel(message?.fromRole, message?.fromTaskID, entry)
             const to = messageRoleLabel(message?.toRole, message?.toTaskID, entry)
             const key = message?.id || `msg:${index}:${message?.createdAt || 0}`
-            return ui.row({ key, gap: 6, align: "start", w: "full" }, [
-              sectionGutter(delivery.color),
-              ui.col(
-                {
-                  key: `message-card:${key}`,
-                  gap: 5,
-                  grow: 1,
-                  shrink: true,
-                  minW: 0,
-                  px: 6,
-                  py: 5,
-                  radius: 6,
-                  fill: "surface-1",
-                  border: "border-weak",
-                  borderWidth: 1,
-                },
-                [
-                  ui.row({ key: `message-head:${key}`, gap: 5, align: "center", w: "full" }, [
+            const stateKey = `${sectionSessionID}:${key}`
+            const open = expandedMessages.has(stateKey)
+            return ui.col(
+              {
+                key: `message:${key}`,
+                gap: 4,
+                w: "full",
+                shrink: true,
+                minW: 0,
+                px: 8,
+                py: 6,
+                radius: 8,
+                fill: "surface-1",
+                border: needsCare ? "status-danger" : "border-weak",
+                borderWidth: 1,
+              },
+              [
+                ui.row(
+                  {
+                    key: `message-head:${key}`,
+                    gap: 6,
+                    align: "center",
+                    w: "full",
+                    cursor: "pointer",
+                    hover: "surface-hover",
+                    role: "button",
+                    focusable: true,
+                    label: open ? "收起消息全文" : "展开消息全文",
+                    help: open ? "收起消息全文" : "展开消息全文",
+                    onPress: view.Handler(() => {
+                      if (expandedMessages.has(stateKey)) expandedMessages.delete(stateKey)
+                      else expandedMessages.add(stateKey)
+                      changed.Fire()
+                    }),
+                  },
+                  [
+                    dot(messageDotColor(message?.fromRole), 7),
                     ui.text(from, {
                       size: 12,
                       weight: "medium",
@@ -3893,8 +3931,7 @@ export default plugin.defineWindow((ctx) => {
                       minW: 0,
                       truncate: true,
                     }),
-                    ui.text("→", { size: 11, color: "text-faint", shrink: false }),
-                    ui.text(to, { size: 12, color: "text-weak", shrink: true, minW: 0, truncate: true }),
+                    ui.text(`→ ${to}`, { size: 11, color: "text-faint", shrink: true, minW: 0, truncate: true }),
                     ...(delivery.label ? [ui.badge({ text: delivery.label, variant: delivery.variant })] : []),
                     ui.box({ grow: 1 }),
                     ui.text(fmtTime(message?.createdAt), {
@@ -3903,59 +3940,47 @@ export default plugin.defineWindow((ctx) => {
                       tabular: true,
                       shrink: false,
                     }),
-                  ]),
-                  ...(text
-                    ? [
-                        ui.row(
-                          {
-                            key: `message-content:${key}`,
-                            gap: 6,
-                            align: "start",
-                            w: "full",
-                            px: 6,
-                            py: 4,
-                            radius: 4,
-                            fill: "surface-2",
-                          },
-                          [
-                            ui.box({
-                              key: `message-accent:${key}`,
-                              w: 2,
-                              h: 14,
-                              radius: 1,
-                              fill: delivery.key === "delivered" ? "border-strong" : delivery.color,
-                              shrink: false,
-                            }),
-                            ui.text(text, {
-                              size: 12,
-                              color: "text-weak",
-                              wrap: true,
-                              maxLines: 3,
-                              grow: 1,
-                              shrink: true,
-                              minW: 0,
-                            }),
-                          ],
-                        ),
-                      ]
-                    : []),
-                  ...(delivery.detail
-                    ? [
-                        ui.text(delivery.detail, {
-                          key: `stop:${key}`,
-                          size: 11,
-                          color: "text-faint",
-                          wrap: true,
-                          maxLines: 2,
-                          grow: 1,
-                          shrink: true,
-                          minW: 0,
-                        }),
-                      ]
-                    : []),
-                ],
-              ),
-            ])
+                    ui.icon(open ? "chevron-down" : "chevron-right", { key: `chev:${key}`, size: 12, color: "text-faint" }),
+                  ],
+                ),
+                ...(raw
+                  ? [
+                      open
+                        ? ui.text(expandedText, {
+                            key: `message-full:${key}`,
+                            size: 12,
+                            color: "text-weak",
+                            wrap: true,
+                            maxLines: 12,
+                            shrink: true,
+                            minW: 0,
+                          })
+                        : ui.text(summary, {
+                            key: `message-sum:${key}`,
+                            size: 12,
+                            color: "text-weak",
+                            noWrap: true,
+                            truncate: true,
+                            shrink: true,
+                            minW: 0,
+                          }),
+                    ]
+                  : []),
+                ...(delivery.detail
+                  ? [
+                      ui.text(delivery.detail, {
+                        key: `stop:${key}`,
+                        size: 11,
+                        color: "text-faint",
+                        wrap: true,
+                        maxLines: 2,
+                        shrink: true,
+                        minW: 0,
+                      }),
+                    ]
+                  : []),
+              ],
+            )
           }),
         )
       : ui.col({ key: "messages-body", w: "full" }, [renderSectionEmpty("暂无团队消息。", { size: 11, color: "text-faint" })])
@@ -4287,6 +4312,7 @@ export default plugin.defineWindow((ctx) => {
       activeRootKey: actSession,
       width: env?.width,
       narrow: env?.narrow,
+      onRepaint: () => changed.Fire(),
     })
   }
 

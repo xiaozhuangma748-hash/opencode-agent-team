@@ -443,14 +443,16 @@ describe("ui-tasks-fold: 折叠分区头/正文对齐结构", () => {
     expect(memberRow.children.at(-1).props.align).toBe("end")
     expect(memberRow.children.at(-1).props.shrink).toBe(false)
 
-    // 消息与动态圆点放进 12px 居中槽 + gap:6 → 正文文字起点 = 5 + 12 + 6 = 23
-    const messageRow = byKey(tree, "messages-body").children[0]
-    expect(messageRow.props.gap).toBe(6)
-    const messageGutter = messageRow.children[0]
-    expect(messageGutter.props).toMatchObject({ w: 12, h: 12, align: "center", justify: "center", shrink: false })
-    expect(messageGutter.children[0].props).toMatchObject({ w: 6, h: 6, radius: 3 })
-    expect(messageRow.children[1].props).toMatchObject({ grow: 1, shrink: true, minW: 0 })
-    expect(messageRow.children[1].children[0].children.at(-1).text).toMatch(/^\d{2}:\d{2}$/)
+    // 消息卡片：头部行 7px 角色色点 + 方向 + 投递徽标 + 时间 + 箭头；正文单行摘要（无 12px 前导槽）
+    const messageCard = byKey(tree, "messages-body").children[0]
+    expect(messageCard.props).toMatchObject({ key: "message:m1", w: "full", radius: 8, px: 8, py: 6 })
+    const messageHead = messageCard.children[0]
+    expect(messageHead.props.gap).toBe(6)
+    expect(messageHead.children[0].props).toMatchObject({ w: 7, h: 7, radius: 4, shrink: false })
+    expect(messageHead.children[1].text).toBe("后端")
+    expect(messageHead.children[2].text).toBe("→ 审查与安全")
+    expect(messageHead.children[3].props.text).toBe("待投递")
+    expect(messageHead.children[5].text).toMatch(/^\d{2}:\d{2}$/)
 
     const activityGroup = byKey(tree, "activity-body").children[0]
     expect(activityGroup.props.key).toBe("activity-group:team")
@@ -511,9 +513,10 @@ describe("ui-tasks-fold: 折叠分区头/正文对齐结构", () => {
     expand(tree, "团队消息")
     tree = gui.renderPanel({ sessionId: ROOT })
     expect(byKey(tree, "section-body:messages").props.px).toBe(5)
-    const row = byKey(tree, "messages-body").children[0]
-    expect(row.props.gap).toBe(6)
-    expect(row.children[0].props).toMatchObject({ w: 12, h: 12, align: "center", justify: "center" })
+    const messageRow = byKey(tree, "messages-body").children[0]
+    expect(messageRow.props.key).toBe("message:m1")
+    expect(messageRow.children[0].props.gap).toBe(6)
+    expect(messageRow.children[0].children[0].props).toMatchObject({ w: 7, h: 7 })
   })
 })
 

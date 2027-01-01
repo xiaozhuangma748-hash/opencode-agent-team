@@ -309,6 +309,8 @@ export type MemberAvatarWallProps = TeamSidebarProps & {
   layoutAware?: boolean
   /** 点击成员头像打开其会话；未提供时头像墙保持纯展示（设置页预览）。 */
   onOpenFace?: (face: TeamFace) => void
+  /** 点击「休眠 · N」标题行折叠/展开后请求宿主重绘；未提供时标题行不可点击（设置页预览）。 */
+  onRepaint?: () => void
 }
 
 export type MemberFlowCardProps = MemberAvatarWallProps
@@ -392,6 +394,9 @@ function cardClock(ts: unknown): string {
 }
 
 const MEMBER_CARD_PAD_X = 20
+
+// 「休眠 · N」弱化卡片的折叠状态（面板内存态，默认展开；点击标题行切换，折叠只留标题行）。
+let sleepRailOpen = true
 
 /**
  * 团队面板「成员头像」卡片：纯展示（成员头像 + 标识 + 任务条 + 头像墙 + 真实动态 + 步骤轨）。
@@ -1037,7 +1042,7 @@ type SleepCardInfo = { left: number; top: number; width: number; height: number;
 type MainGeometry = {
   cells: LayoutCell[]
   labels: LayoutLabel[]
-  bunk: { label: string; y: number; rail?: SleepCardInfo } | null
+  bunk: { label: string; y: number; rail?: SleepCardInfo; collapsed?: boolean } | null
   rail: SleepCardInfo | null
   height: number
 }
@@ -1142,18 +1147,21 @@ function computeMainGeometry(
         maxCellW: wide ? 280 : 240, newsMode,
       })
       const railGridW = Math.max(20, useRailW - cardPad * 2)
-      const railGrid = layoutNameGrid(asleep, {
-        x: cardLeft + cardPad, top: 0, width: railGridW, size: railMini,
-        maxCols: railCols, showNames: canTwoNamed,
-        gapX: railGap, gapY: railGap, avatarCellPad, newsMode,
-      })
-      const railCardH = cardPad + titleH + railGrid.height + cardPad
+      const railOpen = sleepRailOpen
+      const railGrid = railOpen
+        ? layoutNameGrid(asleep, {
+          x: cardLeft + cardPad, top: 0, width: railGridW, size: railMini,
+          maxCols: railCols, showNames: canTwoNamed,
+          gapX: railGap, gapY: railGap, avatarCellPad, newsMode,
+        })
+        : null
+      const railCardH = cardPad + titleH + (railGrid ? railGrid.height : 0) + cardPad
       height = Math.max(76, cardTop + Math.max(leftGrid.height, railCardH) + padBottom)
       const card: SleepCardInfo = { left: cardLeft, top: cardTop, width: useRailW, height: railCardH, pad: cardPad }
-      // 左区与休眠卡片顶部对齐；休眠网格在标题下方且完全落在卡片内。
+      // 左区与休眠卡片顶部对齐；休眠网格在标题下方且完全落在卡片内（折叠时省略网格，只留标题行）。
       cells.push(...shiftCells(leftGrid.cells, 0, cardTop))
-      cells.push(...shiftCells(railGrid.cells, 0, cardTop + cardPad + titleH))
-      bunk = { label: `休眠 · ${asleep.length}`, y: cardTop, rail: card }
+      if (railGrid) cells.push(...shiftCells(railGrid.cells, 0, cardTop + cardPad + titleH))
+      bunk = { label: `休眠 · ${asleep.length}`, y: cardTop, rail: card, collapsed: !railOpen }
       rail = card
     } else if (active.length > 0) {
       const gridW = Math.max(24, width - 4)
@@ -1810,7 +1818,10 @@ export function renderMemberAvatarWall(view: any, props: MemberAvatarWallProps):
       }))
     }
     if (layoutGeom?.bunk) {
-      const bunkRail = layoutGeom.bunk.rail
+      const bunkInfo = layoutGeom.bunk
+      const bunkRail = bunkInfo.rail
+      const collapsible = typeof props.onRepaint === "function"
+      const nightHelp = bunkInfo.collapsed ? "展开休眠成员" : "收起休眠成员"
       children.push(ui.row({
         key: "night",
         ...(bunkRail
@@ -1819,10 +1830,28 @@ export function renderMemberAvatarWall(view: any, props: MemberAvatarWallProps):
             w: bunkRail.width - bunkRail.pad * 2,
             h: 16,
           }
-          : { pin: { left: 6, right: 6, top: layoutGeom.bunk.y } }),
+          : { pin: { left: 6, right: 6, top: bunkInfo.y } }),
         gap: 4, align: "center",
+        ...(collapsible ? { justify: "between" as const } : {}),
+        ...(collapsible
+          ? {
+            cursor: "pointer",
+            hover: "surface-hover",
+            role: "button",
+            focusable: true,
+            label: nightHelp,
+            help: nightHelp,
+            onPress: view.Handler(() => {
+              sleepRailOpen = bunkInfo.collapsed === true
+              props.onRepaint?.()
+            }),
+          }
+          : {}),
       }, [
-        ui.text(layoutGeom.bunk.label, { key: "t", size: bunkRail ? 10 : 11, color: "text-weaker", noWrap: true }),
+        ui.text(bunkInfo.label, { key: "t", size: bunkRail ? 10 : 11, color: "text-weaker", noWrap: true }),
+        ...(collapsible
+          ? [ui.icon(bunkInfo.collapsed ? "chevron-right" : "chevron-down", { key: "chev", size: 12, color: "text-weaker" })]
+          : []),
       ]))
     }
     const renderLabel = (label: LayoutLabel): unknown => {
